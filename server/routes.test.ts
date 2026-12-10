@@ -14,12 +14,12 @@ const docker = Bun.serve({ port: 0, fetch: async (req) => (dockerFake ? dockerFa
 // Portainer that fails everything unless a test swaps in its own fake
 let portainerFake: ((req: Request) => Response | Promise<Response>) | null = null
 const portainer = Bun.serve({ port: 0, fetch: (req) => (portainerFake ? portainerFake(req) : new Response('down', { status: 500 })) })
-// api.github.com and api.telegram.org are hardcoded, so a test that needs them sets externalFake, which answers for those two hosts only; every other fetch goes out unchanged
+// api.github.com, api.telegram.org and GitHub's OAuth token endpoint are hardcoded, so a test that needs them sets externalFake, which answers for those only; every other fetch goes out unchanged
 let externalFake: ((req: Request) => Response | Promise<Response>) | null = null
 const realFetch = globalThis.fetch
 globalThis.fetch = Object.assign((input: string | URL | Request, init?: BunFetchRequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  return externalFake && /^https:\/\/api\.(github\.com|telegram\.org)\//.test(url) ? Promise.resolve(externalFake(input instanceof Request ? input : new Request(url, init))) : realFetch(input, init)
+  return externalFake && /^https:\/\/(api\.github\.com|api\.telegram\.org|github\.com\/login\/oauth)\//.test(url) ? Promise.resolve(externalFake(input instanceof Request ? input : new Request(url, init))) : realFetch(input, init)
 }, realFetch)
 // bun test runs every server test file in one process, so the next files get the real fetch back
 afterAll(() => { globalThis.fetch = realFetch })
@@ -940,5 +940,35 @@ test('sign-in is GitHub plus the 2FA code only: a passkeys.json left from before
   } finally {
     dockerFake = null
     await Bun.write(join(dir, 'passkeys.json'), '{}')
+  }
+})
+
+test('an expiring GitHub token is renewed once before it runs out and saved; a refused refresh token answers 401', async () => {
+  const account = { login: 'octocat', id: 1, name: null, avatar_url: '', token: 'ghu_old', refreshToken: 'ghr_old', expiresAt: Date.now() + 60_000 }
+  await Bun.write(join(dir, 'github.json'), JSON.stringify(account))
+  const refreshes: string[] = []
+  const auths = new Set<string>()
+  externalFake = async (req) => {
+    if (req.url.startsWith('https://github.com/login/oauth/')) {
+      refreshes.push(((await req.json()) as { refresh_token: string }).refresh_token)
+      return Response.json({ access_token: 'ghu_new', refresh_token: 'ghr_new', expires_in: 28800 })
+    }
+    auths.add(req.headers.get('authorization')!)
+    return Response.json([])
+  }
+  dockerFake = () => Response.json([])
+  const get = () => fetch(`${base}/api/github/repos`, { headers: { cookie: session } })
+  try {
+    expect((await Promise.all([get(), get()])).map((r) => r.status)).toEqual([200, 200])
+    expect(refreshes).toEqual(['ghr_old'])
+    expect([...auths]).toEqual(['Bearer ghu_new'])
+    expect(await Bun.file(join(dir, 'github.json')).json()).toMatchObject({ token: 'ghu_new', refreshToken: 'ghr_new' })
+
+    await Bun.write(join(dir, 'github.json'), JSON.stringify({ ...account, expiresAt: Date.now() - 1 }))
+    externalFake = () => Response.json({ error: 'bad_refresh_token' })
+    expect((await get()).status).toBe(401)
+  } finally {
+    externalFake = null
+    dockerFake = null
   }
 })

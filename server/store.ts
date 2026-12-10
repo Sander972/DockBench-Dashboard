@@ -6,6 +6,8 @@ export interface Account {
   name: string | null
   avatar_url: string
   token: string
+  refreshToken?: string
+  expiresAt?: number
 }
 
 // Same shape as ApiCall and ActivityEvent in src/types.ts

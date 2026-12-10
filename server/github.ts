@@ -1,3 +1,4 @@
+import { HttpError } from './http'
 // repo: the repo list and deploy keys on private repos. workflow: GitHub checks a deploy key created through an OAuth App against that app's scopes, so without it a container's push touching .github/workflows/ is refused. read:packages is not asked for: pulls go through Portainer's own registry credentials
 export const OAUTH_SCOPES = 'repo workflow read:user'
 const API = 'https://api.github.com'
@@ -10,16 +11,30 @@ export function authorizeUrl(clientId: string, redirectUri: string, state: strin
   return `https://github.com/login/oauth/authorize?${q}`
 }
 
-export async function exchangeCode(clientId: string, clientSecret: string, code: string, redirectUri: string): Promise<string> {
+// expiresAt (ms) and refreshToken come only when the OAuth App has "Token expiration" on: the token then lasts 8 h, the refresh token 6 months
+export interface Grant {
+  token: string
+  refreshToken?: string
+  expiresAt?: number
+}
+
+async function tokenRequest(body: Record<string, string>): Promise<Grant> {
   const res = await fetch('https://github.com/login/oauth/access_token', {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri }),
+    body: JSON.stringify(body),
   })
-  const data = (await res.json()) as { access_token?: string; error?: string }
-  if (!data.access_token) throw new Error(`GitHub token exchange failed: ${data.error ?? res.status}`)
-  return data.access_token
+  const data = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string }
+  // 401: a refused refresh token signs the browser out, so the next GitHub sign-in stores a fresh grant
+  if (!data.access_token) throw new HttpError(401, `GitHub token exchange failed: ${data.error ?? res.status}`)
+  return { token: data.access_token, refreshToken: data.refresh_token, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : undefined }
 }
+
+export const exchangeCode = (clientId: string, clientSecret: string, code: string, redirectUri: string) =>
+  tokenRequest({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri })
+
+export const refreshGrant = (clientId: string, clientSecret: string, refreshToken: string) =>
+  tokenRequest({ client_id: clientId, client_secret: clientSecret, grant_type: 'refresh_token', refresh_token: refreshToken })
 
 async function ghFetch(token: string, url: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
   const res = await fetch(url, {

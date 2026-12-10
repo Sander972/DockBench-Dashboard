@@ -4,7 +4,7 @@ import { env } from './env'
 import { device, HttpError, json } from './http'
 import { createSession, SESSION_TTL_SECONDS, verifySession } from './session'
 import { verifyTotp } from './totp'
-import { authorizeUrl, createDeployKey, deleteDeployKey, exchangeCode, findDeployKeys, fetchRepos, fetchUser, normalizeRepo, noreplyEmail, sameLogin } from './github'
+import { authorizeUrl, createDeployKey, deleteDeployKey, exchangeCode, findDeployKeys, refreshGrant, fetchRepos, fetchUser, normalizeRepo, noreplyEmail, sameLogin } from './github'
 import { appendEvent, lastFetchTimes, LIMIT_RANGES, readAccount, readEvents, readSettings, writeAccount, writeSettings, type Account, type ActivityEvent, type ApiCall, type Settings } from './store'
 import { createSessionRecord, enforceLimit, findAlive, listSessions, parseCookie, revoke, revokeAll, signCookie, touch, type SessionLimits } from './sessions'
 import { createLive } from './live'
@@ -59,10 +59,25 @@ const who = (req: Request, server: Server<undefined>) => ({ device: device(req.h
 const log = (req: Request, server: Server<undefined>, what: string, target: string, extra: Partial<ActivityEvent> = {}) =>
   appendEvent(env.dataDir, { at: new Date().toISOString(), actor: env.githubLogin, what, target, ok: true, calls: [], ...who(req, server), ...extra })
 
+// renew 5 minutes before an expiring token runs out; one refresh at a time, since GitHub accepts each refresh token once
+const needsRefresh = (a: Account) => !!a.refreshToken && !!a.expiresAt && Date.now() > a.expiresAt - 300_000
+let refreshing: Promise<Account> | null = null
+
 async function requireAccount(): Promise<Account> {
   const a = await readAccount(env.dataDir)
   if (!a) throw new HttpError(401, 'no GitHub account stored, sign in again')
-  return a
+  if (!needsRefresh(a)) return a
+  refreshing ??= (async () => {
+    // re-read: a request that read the file before the last refresh wrote it would send a used refresh token
+    const cur = (await readAccount(env.dataDir)) ?? a
+    if (!needsRefresh(cur)) return cur
+    const next = { ...cur, ...(await refreshGrant(env.githubClientId, env.githubClientSecret, cur.refreshToken!)) }
+    await writeAccount(env.dataDir, next)
+    return next
+  })().finally(() => {
+    refreshing = null
+  })
+  return refreshing
 }
 
 const errMsg = (e: unknown) => (e as Error).message
@@ -325,11 +340,11 @@ export const routes = {
       await log(req, server, 'Sign-in failed', 'github', { ok: false, note: url.searchParams.get('error') ?? 'no code' })
       return Response.redirect('/sign-in?error=oauth')
     }
-    let token: string
+    let grant: Awaited<ReturnType<typeof exchangeCode>>
     let user: Awaited<ReturnType<typeof fetchUser>>
     try {
-      token = await exchangeCode(env.githubClientId, env.githubClientSecret, code, redirectUri)
-      user = await fetchUser(token)
+      grant = await exchangeCode(env.githubClientId, env.githubClientSecret, code, redirectUri)
+      user = await fetchUser(grant.token)
     } catch (e) {
       await log(req, server, 'Sign-in failed', 'github', { ok: false, note: (e as Error).message })
       return Response.redirect('/sign-in?error=oauth')
@@ -338,7 +353,7 @@ export const routes = {
       await log(req, server, 'Sign-in failed', user.login, { ok: false, note: 'not the allowed account' })
       return Response.redirect(`/sign-in?error=denied&login=${encodeURIComponent(user.login)}`)
     }
-    await writeAccount(env.dataDir, { ...user, token })
+    await writeAccount(env.dataDir, { ...user, ...grant })
     req.cookies.set('totp_pending', createSession(pendingSecret, Date.now(), PENDING_TTL_SECONDS), { ...cookieOpts, maxAge: PENDING_TTL_SECONDS })
     return Response.redirect('/sign-in?step=totp')
   },
