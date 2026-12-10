@@ -324,7 +324,7 @@ main{padding:0 16px calc(96px + env(safe-area-inset-bottom,0px))}
 .lines p{overflow-wrap:anywhere}
 .lines .num{font-size:.8125rem}
 .btns.tight > *{flex:0 1 auto}
-.sec-h > .btns{margin-block:-8px} /* buttons in a header row (Claude config Check / re-download) keep it as tall as the others */
+.sec-h > .btns{margin-block:-8px} /* buttons in a header row (Claude config Check / pull config) keep it as tall as the others */
 .cc{display:grid;gap:8px;border-top:1px solid var(--line-2);padding-top:14px} /* Claude config: notes and the diff at the bottom of the Claude section */
 a.src-note{display:inline-flex;align-items:center;gap:4px;color:var(--fg-2);text-decoration:none}
 a.src-note:hover{color:var(--fg)}

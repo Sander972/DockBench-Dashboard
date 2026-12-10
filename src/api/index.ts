@@ -59,6 +59,8 @@ export interface Api {
   sendClaudeCode(id: string, code: string): Promise<{ ok: true }>
   // signs Claude Code out in the container (login revoked, credentials file removed), so another account can be signed in, or the same one again
   claudeLogout(id: string): Promise<{ ok: true }>
+  // runs Claude Code's own updater in the container; the versions before and after, equal when it already had the latest
+  updateClaude(id: string): Promise<{ from: string; to: string }>
   // the account signed in and when its login ends
   getClaudeAuth(id: string): Promise<ClaudeAuth>
   // downloads the Claude config repo again over ~/.claude, answers the short commit it landed on

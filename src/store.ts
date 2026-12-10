@@ -71,6 +71,8 @@ export const store = reactive({
   claudeLogin: {} as Record<string, ClaudeLogin | undefined>,
   // per container id: the account Claude Code is signed in with and when its login ends (undefined until read or when the read failed)
   claudeAuth: {} as Record<string, ClaudeAuth | undefined>,
+  // per container id: true while its Claude Code update runs
+  claudeUpdating: {} as Record<string, true | undefined>,
   toastMsg: '',
 })
 
@@ -611,7 +613,7 @@ async function runPullClaudeConfig(id: string) {
   store.pending[id] = c.pending = 'claudeConfig'
   try {
     const { commit } = await api.pullClaudeConfig(id)
-    toast(`Downloaded the Claude config into ${c.name}${commit ? ` (${commit})` : ''}`)
+    toast(`Pulled the Claude config into ${c.name}${commit ? ` (${commit})` : ''}`)
     loadClaudeDiff(id)
   } catch (e) {
     fail(e)
@@ -623,6 +625,21 @@ async function runPullClaudeConfig(id: string) {
 }
 
 /* ---------- Claude Code sign-in ---------- */
+
+// Claude Code's own updater, from Anthropic's release host; a claude session already running keeps its version until it ends
+export async function updateClaude(id: string) {
+  if (store.claudeUpdating[id]) return
+  store.claudeUpdating[id] = true
+  try {
+    const { from, to } = await api.updateClaude(id)
+    toast(from === to ? `Claude Code ${to} is already the latest` : `Claude Code updated from ${from} to ${to}`)
+    poll({ force: true })
+  } catch (e) {
+    fail(e)
+  }
+  delete store.claudeUpdating[id]
+  loadActivity()
+}
 
 // read when the detail page sees a signed-in container; a failed read only hides the countdown
 export async function loadClaudeAuth(id: string) {

@@ -52,6 +52,17 @@ export function parseAuthStatus(out: string) {
 
 // sign out, so the Bench page can sign another account in, or the same one again; `claude auth logout` also revokes the login at Anthropic, so the old token stops working. exit 4: no claude. The credentials file goes too: /status reports "signed in" on its presence alone, and the callout shows only once it is gone.
 export const logoutCmd = ['sh', '-c', 'command -v claude >/dev/null || exit 4; claude auth logout && rm -f /home/dev/.claude/.credentials.json']
+// update Claude Code with its own updater, which downloads the latest release from Anthropic (downloads.claude.ai), as the image's entrypoint does on every start. exit 4: no claude; exit 5: the updater failed or ran past 120 s, after its last lines. Prints the version before, then the version after.
+// shortcut: the replaced version (about 300 MB) stays in the home volume until the entrypoint removes it on the next start, because a claude session still running may exec its old binary; remove it here if containers go months without a restart
+export const updateCmd = ['sh', '-c', `command -v claude >/dev/null || exit 4
+old=$(claude --version) || exit 5
+out=$(timeout 120 claude update </dev/null 2>&1) || { printf '%s\\n' "$out" | tail -n 3; exit 5; }
+printf '%s\\n%s\\n' "$old" "$(claude --version)"`]
+// two "2.1.335 (Claude Code)" lines become { from, to }, equal when it already ran the latest
+export function parseUpdate(out: string) {
+  const [from = '', to = ''] = out.trim().split('\n').map((l) => l.trim().split(' ')[0])
+  return { from, to }
+}
 // fetch the config repo again and reset ~/.claude onto it, as DockBench entrypoint.sh does on every start: tracked files are overwritten, untracked ones (credentials, history) stay. The repo and key come from the container's own env. exit 3: config injection is off. Prints the short commit on success. The fetch is bounded by `timeout 45`, inside the 60 s the route allows the exec, so a hung fetch cannot outlive the pending lock and collide with the next click.
 export const configPullCmd = ['sh', '-c', `[ -n "\${CLAUDE_CONFIG_REPO:-}" ] || exit 3
 d=/home/dev/.claude

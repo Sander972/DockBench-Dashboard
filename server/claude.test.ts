@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { EMAIL_RE, lastLine, loginCodeCmd, loginStartCmd, loginUrl, parseAuthStatus } from './claude'
+import { EMAIL_RE, lastLine, loginCodeCmd, loginStartCmd, loginUrl, parseAuthStatus, parseUpdate } from './claude'
 
 // as Claude Code 2.1.300 prints it without a TTY
 const started = "Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c&state=abc\nPaste code here if prompted > "
@@ -38,4 +38,10 @@ test('parseAuthStatus keeps the email and the login end, null when signed out', 
   expect(parseAuthStatus('{"loggedIn": false, "loginExpiresAt": null}')).toEqual({ email: null, expiresAt: null })
   expect(parseAuthStatus('{"email": 7, "loginExpiresAt": "soon"}')).toEqual({ email: null, expiresAt: null })
   expect(() => parseAuthStatus('error: unknown option')).toThrow()
+})
+
+test('parseUpdate reads the versions before and after', () => {
+  expect(parseUpdate('2.1.335 (Claude Code)\n2.1.340 (Claude Code)\n')).toEqual({ from: '2.1.335', to: '2.1.340' })
+  expect(parseUpdate('2.1.335 (Claude Code)\n2.1.335 (Claude Code)\n')).toEqual({ from: '2.1.335', to: '2.1.335' })
+  expect(parseUpdate('')).toEqual({ from: '', to: '' })
 })

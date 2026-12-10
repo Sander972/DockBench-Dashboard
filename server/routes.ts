@@ -19,7 +19,7 @@ import { deviceCode, fetchStatus, imageChecker, inspectCache, lastError, shared,
 import { botName, fetchBotStatus, getMe, setupCode, telegramEnv, TELEGRAM_IMAGE, TELEGRAM_NAME, validToken, type BotStatus } from './telegram'
 import { BOOT_ID, COLLECTOR_NAME, DASHBOARD_NAME, imageRow } from './system'
 import { runsCache, summarize } from './actions'
-import { authStatusCmd, CONFIG_DIFF_MAX, configDiffCmd, configPullCmd, EMAIL_RE, lastLine, loginCodeCmd, loginStartCmd, loginUrl, logoutCmd, parseAuthStatus, parseConfigDiff } from './claude'
+import { authStatusCmd, CONFIG_DIFF_MAX, configDiffCmd, configPullCmd, EMAIL_RE, lastLine, loginCodeCmd, loginStartCmd, loginUrl, logoutCmd, parseAuthStatus, parseConfigDiff, parseUpdate, updateCmd } from './claude'
 
 const secure = env.publicUrl.startsWith('https://')
 const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, secure, path: '/' }
@@ -677,6 +677,30 @@ export const routes = {
           return json({ error: errMsg(e), calls }, e instanceof HttpError ? e.status : 502)
         }
       })
+    }),
+  },
+
+  // { from, to }: the Claude Code versions before and after `claude update` ran in the container, equal when it already had the latest. No restart: only a claude session already running keeps its version until it ends.
+  '/api/containers/:id/claude-update': {
+    POST: auth(async (req: BunRequest<'/api/containers/:id/claude-update'>, server) => {
+      server.timeout(req, 0)
+      const c = await dockbench(req.params.id)
+      if (c.state !== 'running') return json({ error: `${c.name} is not running` }, 409)
+      const started = Date.now()
+      let calls: ApiCall[] = []
+      try {
+        const r = await execRun(env.dockerHost, c.id, updateCmd, { timeoutMs: 150_000, workDir: '/home/dev' })
+        calls = r.calls
+        if (r.exitCode === 4) throw new HttpError(409, `Claude Code is not installed in ${c.name}`)
+        if (r.exitCode !== 0) throw new Error(`Claude Code update failed: ${lastLine(r.output) || `exit code ${r.exitCode}`}`)
+        const v = parseUpdate(r.output)
+        await log(req, server, 'Claude Code updated', c.name, { note: v.from === v.to ? `already ${v.to}` : `${v.from} to ${v.to}`, calls, ms: Date.now() - started })
+        return json(v)
+      } catch (e) {
+        calls = (e as { calls?: ApiCall[] }).calls ?? calls
+        await log(req, server, 'Claude Code update failed', c.name, { ok: false, note: errMsg(e), calls, ms: Date.now() - started })
+        return json({ error: errMsg(e), calls }, e instanceof HttpError ? e.status : 502)
+      }
     }),
   },
 

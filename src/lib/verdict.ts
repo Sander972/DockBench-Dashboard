@@ -9,7 +9,7 @@ export const memPct = (c: DevContainer) => (c.state === 'running' && c.memLimit 
 export const diskBytes = (c: DevContainer) => c.diskRw + c.diskVolume
 export const diskPct = (c: DevContainer) => (diskBytes(c) / DISK_BUDGET) * 100
 
-const PENDING = { stop: 'Stopping…', start: 'Starting…', restart: 'Restarting…', update: 'Updating…', config: 'Applying…', vscode: 'Replacing…', claudeConfig: 'Downloading…', remove: 'Removing…' }
+const PENDING = { stop: 'Stopping…', start: 'Starting…', restart: 'Restarting…', update: 'Updating…', config: 'Applying…', vscode: 'Replacing…', claudeConfig: 'Pulling config…', remove: 'Removing…' }
 const v = (sev: Sev, word: string, blink = false): Verdict => ({ sev, word, blink })
 
 // handoff 6.1, first match wins

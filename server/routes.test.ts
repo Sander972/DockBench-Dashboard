@@ -454,6 +454,18 @@ test('Claude sign-in: start answers the link, the code goes to the CLI, and the 
     for (const bad of ['', 'nobody', '--sso@x', 42, null]) expect((await post('/api/containers/c1/claude-login', { email: bad })).status).toBe(400)
     expect(cmds.length).toBe(execs)
 
+    const update = () => post('/api/containers/c1/claude-update')
+    expect((await fetch(base + '/api/containers/c1/claude-update', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(401)
+    exec = { out: '2.1.335 (Claude Code)\n2.1.340 (Claude Code)\n', code: 0 }
+    expect(await (await update()).json()).toEqual({ from: '2.1.335', to: '2.1.340' })
+    expect(cmds.at(-1)!.at(-1)).toContain('claude update')
+    exec = { out: '', code: 4 }
+    expect((await update()).status).toBe(409)
+    exec = { out: 'Checking for updates\nError: Failed to install native update\n', code: 5 }
+    const stuck = await update()
+    expect(stuck.status).toBe(502)
+    expect(((await stuck.json()) as { error: string }).error).toBe('Claude Code update failed: Error: Failed to install native update')
+
     const authStatus = () => fetch(base + '/api/containers/c1/claude-auth', { headers: { cookie: session } })
     expect((await fetch(base + '/api/containers/c1/claude-auth')).status).toBe(401)
     exec = { out: '{"loggedIn": true, "email": "a@b.co", "loginExpiresAt": "2027-01-08T18:19:45.967Z", "orgName": "Acme"}\n', code: 0 }

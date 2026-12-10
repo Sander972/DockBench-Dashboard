@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { applyConfig, checkImages, containerAction, gitExec, loadClaudeAuth, loadClaudeDiff, loadLogs, loadVscode, pullClaudeConfig, refreshLogs, replaceVscode, store, switchClaudeAccount, toast, watchUsage } from '../store'
+import { applyConfig, checkImages, containerAction, gitExec, loadClaudeAuth, loadClaudeDiff, loadLogs, loadVscode, pullClaudeConfig, refreshLogs, replaceVscode, store, switchClaudeAccount, toast, updateClaude, watchUsage } from '../store'
 import { prefs } from '../composables/usePrefs'
 import { useNow } from '../composables/useNow'
 import { ago, DISK_BUDGET, dur, gib, ms, repoLabel, repoUrl, since, toGiB, useCls } from '../lib/format'
@@ -88,6 +88,7 @@ const openReason = computed(() => {
 })
 const showClaude = computed(() => run.value && st.value?.claude_installed !== false && st.value?.claude_logged_in === false)
 const switching = computed(() => store.claudeLogin[props.id]?.phase === 'starting')
+const updating = computed(() => !!store.claudeUpdating[props.id])
 const signedIn = computed(() => run.value && st.value?.claude_installed !== false && !!st.value?.claude_logged_in)
 const auth = computed(() => store.claudeAuth[props.id])
 // seconds until the Claude login reaches its time limit and needs a new sign-in, null when unknown
@@ -269,13 +270,14 @@ onUpdated(() => {
           <div class="sec-h"><h3 :id="'cl-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('cl')" @click="fold('cl')">Claude</button></h3><span class="sec-st" :class="sums.cl.sev && 's-' + sums.cl.sev" :title="sums.cl.src">{{ sums.cl.t }}<template v-if="c.config.injectClaudeConfig"> · Config: {{ cdSum }}</template></span>
             <div v-if="c.config.injectClaudeConfig" class="btns tight">
               <button type="button" class="btn sm" :aria-disabled="!run || !!cd?.busy || undefined" title="Compare ~/.claude in the container with your config repo" @click="run && !cd?.busy && loadClaudeDiff(c.id, true)"><AppIcon name="refresh" /> Check</button>
-              <HoldButton data-hold="claudecfg" class="sm" :disabled="!run || busy" @confirm="pullClaudeConfig(c.id)" @early="early">{{ c.pending === 'claudeConfig' ? 'Downloading…' : 'Hold to re-download' }}</HoldButton>
+              <HoldButton data-hold="claudecfg" class="sm" :disabled="!run || busy" @confirm="pullClaudeConfig(c.id)" @early="early">{{ c.pending === 'claudeConfig' ? 'Pulling config…' : 'Hold to pull config' }}</HoldButton>
             </div>
           </div>
           <template v-if="open('cl')">
           <dl v-if="st" class="facts">
             <dt>Claude Code</dt>
             <dd>{{ st.claude_installed === false ? 'Not installed' : st.claude_logged_in ? 'Credentials present' : 'Not signed in' }}<span v-if="st.claude_installed !== false && st.claude_version" class="num"> · {{ st.claude_version }}</span><template v-if="left != null"> · <span :class="left <= 0 ? 's-bad' : left < SOON ? 's-warn' : undefined" :title="'Claude Code needs a new sign-in from ' + new Date(auth!.expiresAt!).toLocaleString()">{{ left > 0 ? 'sign-in expires in ' + dur(left) : 'sign-in expired' }}</span></template>
+              <button v-if="run && st.claude_installed !== false" type="button" class="btn sm inl" :aria-disabled="updating || undefined" title="Download and install the latest Claude Code from Anthropic with its own updater. No restart; a Claude session already running keeps its version until it ends." @click="!updating && updateClaude(c.id)">{{ updating ? 'Updating…' : 'Update' }}</button>
               <button v-if="signedIn" type="button" class="btn sm inl" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ', which revokes its current token, and sign in again' + (auth?.email ? ' as ' + auth.email : '')" @click="!switching && switchClaudeAccount(c.id, auth?.email ?? undefined)">Sign in again</button>
               <button v-if="run && st.claude_installed !== false && st.claude_logged_in" type="button" class="btn sm inl" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ' and start a new sign-in'" @click="!switching && switchClaudeAccount(c.id)">{{ switching ? 'Signing out…' : 'Switch account' }}</button>
             </dd>
@@ -300,7 +302,7 @@ onUpdated(() => {
             </div>
           </template>
           <div v-if="c.config.injectClaudeConfig" class="cc">
-            <p class="fine">{{ run ? 'Re-download fetches ' + (cfgRepo || 'the config repo') + ' now and overwrites the files it tracks in ~/.claude, edits made in the container included. Credentials, history and other files stay. No restart; start a new Claude session to pick it up.' : 'Start the container to check or re-download its Claude config.' }}</p>
+            <p class="fine">{{ run ? 'Pull config fetches ' + (cfgRepo || 'the config repo') + ' now and overwrites the files it tracks in ~/.claude, edits made in the container included. Credentials, history and other files stay. No restart; start a new Claude session to pick it up.' : 'Start the container to check or pull its Claude config.' }}</p>
             <template v-if="run && cd?.data">
               <p v-if="cd.data.truncated" class="fine">Too long to show in full, the rest is cut.</p>
               <pre v-if="cdRows.length" class="term diff" tabindex="0" aria-label="Changes to the Claude config"><span v-for="(r, i) in cdRows" :key="i" :class="'d-' + r.kind">{{ r.text }}
