@@ -1,4 +1,4 @@
-import type { ActivityEvent, ApiCall, ConfigDiff, ConfigResult, ContainerAction, ContainerConfig, DeployRequest, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, ImageCheck, RepoActions, SelfUpdateResult, Session, SystemStatus, TelegramClaim, TelegramStatus, RemoveResult, UpdateResult, UsageWindow, Utilization } from '../types'
+import type { ActivityEvent, ApiCall, ClaudeAuth, ConfigDiff, ConfigResult, ContainerAction, ContainerConfig, DeployRequest, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, ImageCheck, RepoActions, SelfUpdateResult, Session, SystemStatus, TelegramClaim, TelegramStatus, RemoveResult, UpdateResult, UsageWindow, Utilization } from '../types'
 import { http } from './http'
 
 export { SignedOut } from './errors'
@@ -53,12 +53,14 @@ export interface Api {
   getVscode(id: string): Promise<{ settings: string | null }>
   // overwrites them with the global ones
   replaceVscode(id: string): Promise<{ settings: string }>
-  // starts claude auth login in the container and answers the link it printed
-  startClaudeLogin(id: string): Promise<{ url: string }>
+  // starts claude auth login in the container and answers the link it printed; email is filled in on the sign-in page
+  startClaudeLogin(id: string, email?: string): Promise<{ url: string }>
   // the code claude.com showed after sign-in; one wrong code ends the attempt
   sendClaudeCode(id: string, code: string): Promise<{ ok: true }>
-  // signs Claude Code out in the container (credentials file removed), so another account can be signed in
+  // signs Claude Code out in the container (login revoked, credentials file removed), so another account can be signed in, or the same one again
   claudeLogout(id: string): Promise<{ ok: true }>
+  // the account signed in and when its login ends
+  getClaudeAuth(id: string): Promise<ClaudeAuth>
   // downloads the Claude config repo again over ~/.claude, answers the short commit it landed on
   pullClaudeConfig(id: string): Promise<{ commit: string }>
   // what ~/.claude changed since that commit

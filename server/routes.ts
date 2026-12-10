@@ -19,7 +19,7 @@ import { deviceCode, fetchStatus, imageChecker, inspectCache, lastError, shared,
 import { botName, fetchBotStatus, getMe, setupCode, telegramEnv, TELEGRAM_IMAGE, TELEGRAM_NAME, validToken, type BotStatus } from './telegram'
 import { BOOT_ID, COLLECTOR_NAME, DASHBOARD_NAME, imageRow } from './system'
 import { runsCache, summarize } from './actions'
-import { CONFIG_DIFF_MAX, configDiffCmd, configPullCmd, lastLine, loginCodeCmd, loginStartCmd, loginUrl, logoutCmd, parseConfigDiff } from './claude'
+import { authStatusCmd, CONFIG_DIFF_MAX, configDiffCmd, configPullCmd, EMAIL_RE, lastLine, loginCodeCmd, loginStartCmd, loginUrl, logoutCmd, parseAuthStatus, parseConfigDiff } from './claude'
 
 const secure = env.publicUrl.startsWith('https://')
 const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, secure, path: '/' }
@@ -680,16 +680,31 @@ export const routes = {
     }),
   },
 
-  // Claude Code sign-in from the Bench page: { url } to open, then the code claude.com gives back. The log never holds the link or the code.
+  // ClaudeAuth in src/types.ts: the account Claude Code is signed in with and when that login reaches its time limit, for the countdown and "Sign in again" on the Bench page.
+  '/api/containers/:id/claude-auth': auth(async (req: BunRequest<'/api/containers/:id/claude-auth'>) => {
+    const c = await dockbench(req.params.id)
+    if (c.state !== 'running') return json({ error: `${c.name} is not running` }, 409)
+    try {
+      const r = await execRun(env.dockerHost, c.id, authStatusCmd, { timeoutMs: 15_000, workDir: '/home/dev' })
+      if (r.exitCode === 4) return json({ error: `Claude Code is not installed in ${c.name}` }, 409)
+      return json(parseAuthStatus(r.output))
+    } catch (e) {
+      return json({ error: `Could not read the Claude sign-in in ${c.name}: ${errMsg(e)}`, calls: (e as { calls?: ApiCall[] }).calls ?? [] }, 502)
+    }
+  }),
+
+  // Claude Code sign-in from the Bench page: { url } to open, then the code claude.com gives back. Optional body { email }: filled in on the sign-in page, to sign the same account in again. The log never holds the link, the code or the email.
   '/api/containers/:id/claude-login': {
     POST: auth(async (req: BunRequest<'/api/containers/:id/claude-login'>, server) => {
       server.timeout(req, 0)
+      const email = ((await req.json().catch(() => null)) as { email?: unknown } | null)?.email
+      if (email !== undefined && (typeof email !== 'string' || email.length > 254 || !EMAIL_RE.test(email))) return json({ error: 'email must be an email address' }, 400)
       const c = await dockbench(req.params.id)
       if (c.state !== 'running') return json({ error: `${c.name} is not running` }, 409)
       const started = Date.now()
       let calls: ApiCall[] = []
       try {
-        const r = await execRun(env.dockerHost, c.id, loginStartCmd, { timeoutMs: 30_000, workDir: '/home/dev' })
+        const r = await execRun(env.dockerHost, c.id, loginStartCmd(email), { timeoutMs: 30_000, workDir: '/home/dev' })
         calls = r.calls
         if (r.exitCode === 4) throw new HttpError(409, `Claude Code is not installed in ${c.name}`)
         const url = r.exitCode === 0 && loginUrl(r.output)

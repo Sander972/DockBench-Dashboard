@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { applyConfig, checkImages, containerAction, gitExec, loadClaudeDiff, loadLogs, loadVscode, pullClaudeConfig, refreshLogs, replaceVscode, store, switchClaudeAccount, toast, watchUsage } from '../store'
+import { applyConfig, checkImages, containerAction, gitExec, loadClaudeAuth, loadClaudeDiff, loadLogs, loadVscode, pullClaudeConfig, refreshLogs, replaceVscode, store, switchClaudeAccount, toast, watchUsage } from '../store'
 import { prefs } from '../composables/usePrefs'
 import { useNow } from '../composables/useNow'
 import { ago, DISK_BUDGET, dur, gib, ms, repoLabel, repoUrl, since, toGiB, useCls } from '../lib/format'
@@ -88,6 +88,11 @@ const openReason = computed(() => {
 })
 const showClaude = computed(() => run.value && st.value?.claude_installed !== false && st.value?.claude_logged_in === false)
 const switching = computed(() => store.claudeLogin[props.id]?.phase === 'starting')
+const signedIn = computed(() => run.value && st.value?.claude_installed !== false && !!st.value?.claude_logged_in)
+const auth = computed(() => store.claudeAuth[props.id])
+// seconds until the Claude login reaches its time limit and needs a new sign-in, null when unknown
+const left = computed(() => { const e = signedIn.value && auth.value?.expiresAt; return e ? (ms(e) - now.value) / 1000 : null })
+const SOON = 3 * 86400
 const sync = computed(() => st.value?.claude_plugin_sync)
 const showCode = computed(() => !!c.value?.deviceCode && (c.value.statusError === 'starting' || st.value?.tunnel === 'waiting_for_login'))
 
@@ -176,6 +181,7 @@ const sums = computed((): Record<string, Sum> => {
       : !s ? { t: 'Unknown until /status answers', src: '/status' }
       : s.claude_installed === false ? { t: 'Not installed', src: '/status' }
       : !s.claude_logged_in ? { t: 'Not signed in', sev: 'warn', src: '/status' }
+      : signedIn.value && left.value != null && left.value < SOON ? { t: left.value > 0 ? 'Sign-in expires in ' + dur(left.value) : 'Sign-in expired', sev: left.value > 0 ? 'warn' : 'bad', src: 'claude auth status' }
       : sync.value?.warnings.length ? { t: 'Plugin sync warnings', sev: 'warn', src: '/status' }
       : { t: 'Signed in' + (s.claude_version ? ' · ' + s.claude_version : ''), src: '/status' },
     c: { t: k.imageUpdate ? 'Image update available' : k.imageUpdate === false ? 'Image up to date' : k.image.includes('@') ? 'Image pinned' : 'Image not checked', sev: k.imageUpdate ? 'warn' : undefined, src: 'Docker API · /status' },
@@ -188,6 +194,8 @@ const sums = computed((): Record<string, Sum> => {
 watch(() => run.value && c.value!.statusError !== 'starting' && `${props.id}|${c.value!.startedAt}`, k => { if (k) loadVscode(props.id) }, { immediate: true })
 // the entrypoint downloads the config before the status server starts, so the same moment works
 watch(() => run.value && c.value!.config.injectClaudeConfig && c.value!.statusError !== 'starting' && `${props.id}|${c.value!.startedAt}`, k => { if (k) loadClaudeDiff(props.id) }, { immediate: true })
+// read again on every start and when a sign-in lands (the flag flips), since both can change the login
+watch(() => signedIn.value && `${props.id}|${c.value!.startedAt}`, k => { if (k) loadClaudeAuth(props.id) }, { immediate: true })
 
 const early = () => toast('Keep holding to confirm')
 const root = ref<HTMLElement>()
@@ -267,7 +275,8 @@ onUpdated(() => {
           <template v-if="open('cl')">
           <dl v-if="st" class="facts">
             <dt>Claude Code</dt>
-            <dd>{{ st.claude_installed === false ? 'Not installed' : st.claude_logged_in ? 'Credentials present' : 'Not signed in' }}<span v-if="st.claude_installed !== false && st.claude_version" class="num"> · {{ st.claude_version }}</span>
+            <dd>{{ st.claude_installed === false ? 'Not installed' : st.claude_logged_in ? 'Credentials present' : 'Not signed in' }}<span v-if="st.claude_installed !== false && st.claude_version" class="num"> · {{ st.claude_version }}</span><template v-if="left != null"> · <span :class="left <= 0 ? 's-bad' : left < SOON ? 's-warn' : undefined" :title="'Claude Code needs a new sign-in from ' + new Date(auth!.expiresAt!).toLocaleString()">{{ left > 0 ? 'sign-in expires in ' + dur(left) : 'sign-in expired' }}</span></template>
+              <button v-if="signedIn" type="button" class="btn sm inl" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ', which revokes its current token, and sign in again' + (auth?.email ? ' as ' + auth.email : '')" @click="!switching && switchClaudeAccount(c.id, auth?.email ?? undefined)">Sign in again</button>
               <button v-if="run && st.claude_installed !== false && st.claude_logged_in" type="button" class="btn sm inl" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ' and start a new sign-in'" @click="!switching && switchClaudeAccount(c.id)">{{ switching ? 'Signing out…' : 'Switch account' }}</button>
             </dd>
             <template v-if="st.claude_plugins && st.claude_installed !== false">

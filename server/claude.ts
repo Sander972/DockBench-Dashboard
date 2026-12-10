@@ -5,16 +5,16 @@ const D = '/tmp/dockbench-claude-login'
 // true while the attempt's shell still runs: /tmp outlives a container restart and pids get reused, so a pid alone may name another process (or this shell)
 const ALIVE = `alive() { p=$(cat $D/pid 2>/dev/null) && [ ! -e $D/rc ] && [ "$p" != $$ ] && grep -qs "$D" /proc/"$p"/cmdline; }`
 
-// exit 4: no claude; exit 5: no link within 10 s. A new start kills the earlier attempt's process group (setsid makes the shell its leader; --foreground keeps timeout and claude in that group) with KILL, so its shell never writes rc into the new directory. The pipe is held open read-write on fd 3, so claude never sees EOF and a writer never blocks. rc is written through a rename, so a reader never sees it empty.
+// $1 is the email to fill in on the sign-in page, '' for none. exit 4: no claude; exit 5: no link within 10 s. Prints what claude printed once the link is there: on the `visit:` line up to 2.1.300, on the line after it since (seen in 2.1.335). A new start kills the earlier attempt's process group (setsid makes the shell its leader; --foreground keeps timeout and claude in that group) with KILL, so its shell never writes rc into the new directory. The pipe is held open read-write on fd 3, so claude never sees EOF and a writer never blocks. rc is written through a rename, so a reader never sees it empty.
 const START = `D=${D}
 ${ALIVE}
 command -v claude >/dev/null || exit 4
 alive && kill -KILL -"$p" 2>/dev/null
 rm -rf $D && mkdir -m 700 $D && mkfifo $D/in || exit 1
-setsid sh -c 'D=$1; echo $$ > $D/pid; exec 3<>$D/in; timeout --foreground 600 claude auth login --claudeai <&3 >$D/out 2>&1; echo $? > $D/rc.t; mv $D/rc.t $D/rc' sh $D </dev/null >/dev/null 2>&1 &
+setsid sh -c 'D=$1; echo $$ > $D/pid; exec 3<>$D/in; timeout --foreground 600 claude auth login --claudeai \${2:+--email "$2"} <&3 >$D/out 2>&1; echo $? > $D/rc.t; mv $D/rc.t $D/rc' sh $D "$1" </dev/null >/dev/null 2>&1 &
 i=0
 while [ $i -lt 100 ]; do
-  grep -m1 'visit: *https://' $D/out 2>/dev/null && exit 0
+  grep -qs 'https://' $D/out && cat $D/out && exit 0
   [ -e $D/rc ] && break
   sleep 0.1
   i=$((i + 1))
@@ -38,9 +38,19 @@ rc=$(cat $D/rc)
 rm -rf $D
 exit $rc`
 
-export const loginStartCmd = ['sh', '-c', START]
+// the email goes in as an argument, never through the shell string
+export const loginStartCmd = (email = '') => ['sh', '-c', START, 'sh', email]
+export const EMAIL_RE = /^[^\s@-][^\s@]*@[^\s@]+$/
 
-// sign out, so the Bench page can sign another account in. exit 4: no claude. The credentials file goes too: /status reports "signed in" on its presence alone, and the callout shows only once it is gone.
+// the stored login as `claude auth status` reports it. exit 4: no claude; the CLI exits 1 when signed out and its JSON is still the answer.
+export const authStatusCmd = ['sh', '-c', 'command -v claude >/dev/null || exit 4; claude auth status --json 2>/dev/null']
+// email: the account signed in; expiresAt: when the login reaches its time limit (the refresh token's end), after which Claude Code refuses to run until a new sign-in. null when signed out or the CLI is too old to say. Throws when the output is not JSON.
+export function parseAuthStatus(out: string) {
+  const s = JSON.parse(out) as { email?: unknown; loginExpiresAt?: unknown }
+  return { email: typeof s.email === 'string' ? s.email : null, expiresAt: typeof s.loginExpiresAt === 'string' && !isNaN(Date.parse(s.loginExpiresAt)) ? s.loginExpiresAt : null }
+}
+
+// sign out, so the Bench page can sign another account in, or the same one again; `claude auth logout` also revokes the login at Anthropic, so the old token stops working. exit 4: no claude. The credentials file goes too: /status reports "signed in" on its presence alone, and the callout shows only once it is gone.
 export const logoutCmd = ['sh', '-c', 'command -v claude >/dev/null || exit 4; claude auth logout && rm -f /home/dev/.claude/.credentials.json']
 // fetch the config repo again and reset ~/.claude onto it, as DockBench entrypoint.sh does on every start: tracked files are overwritten, untracked ones (credentials, history) stay. The repo and key come from the container's own env. exit 3: config injection is off. Prints the short commit on success. The fetch is bounded by `timeout 45`, inside the 60 s the route allows the exec, so a hung fetch cannot outlive the pending lock and collide with the next click.
 export const configPullCmd = ['sh', '-c', `[ -n "\${CLAUDE_CONFIG_REPO:-}" ] || exit 3

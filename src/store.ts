@@ -1,5 +1,5 @@
 import { computed, reactive, watch } from 'vue'
-import type { ActivityEvent, ApiCall, ConfigDiff, ContainerAction, ContainerConfig, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, Pending, RepoActions, Session, SystemStatus, TelegramClaim, TelegramStatus, UsageWindow, Utilization } from './types'
+import type { ActivityEvent, ApiCall, ClaudeAuth, ConfigDiff, ContainerAction, ContainerConfig, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, Pending, RepoActions, Session, SystemStatus, TelegramClaim, TelegramStatus, UsageWindow, Utilization } from './types'
 import { api, SignedOut } from './api'
 import { feedStale, openLive, sessionGone, staleSnapshot, type Live } from './api/live'
 import { prefs } from './composables/usePrefs'
@@ -69,6 +69,8 @@ export const store = reactive({
   claudeDiff: {} as Record<string, { data?: ConfigDiff; error?: string; busy: boolean } | undefined>,
   // per container id: the Claude Code sign-in in progress, so leaving the page keeps the link
   claudeLogin: {} as Record<string, ClaudeLogin | undefined>,
+  // per container id: the account Claude Code is signed in with and when its login ends (undefined until read or when the read failed)
+  claudeAuth: {} as Record<string, ClaudeAuth | undefined>,
   toastMsg: '',
 })
 
@@ -200,6 +202,7 @@ function expire() {
   store.vscode = {}
   store.claudeDiff = {}
   store.claudeLogin = {}
+  store.claudeAuth = {}
   store.activity = []
   store.repos = null
   store.draft = newDraft()
@@ -240,7 +243,7 @@ function merge(list: DevContainer[]) {
   const ids = new Set(list.map(c => c.id))
   const gone = store.containers.filter(c => !ids.has(c.id))
   if (!gone.length) return
-  for (const { id } of gone) { delete store.logs[id]; delete store.execs[id]; delete store.claudeLogin[id] }
+  for (const { id } of gone) { delete store.logs[id]; delete store.execs[id]; delete store.claudeLogin[id]; delete store.claudeAuth[id] }
   store.containers = store.containers.filter(c => ids.has(c.id))
 }
 
@@ -621,13 +624,18 @@ async function runPullClaudeConfig(id: string) {
 
 /* ---------- Claude Code sign-in ---------- */
 
-// a new start also replaces an attempt still waiting in the container, with a new link
-export async function startClaudeLogin(id: string) {
+// read when the detail page sees a signed-in container; a failed read only hides the countdown
+export async function loadClaudeAuth(id: string) {
+  try { store.claudeAuth[id] = await api.getClaudeAuth(id) } catch (e) { delete store.claudeAuth[id]; if (e instanceof SignedOut) fail(e) }
+}
+
+// a new start also replaces an attempt still waiting in the container, with a new link; email is filled in on the sign-in page
+export async function startClaudeLogin(id: string, email?: string) {
   const cur = store.claudeLogin[id]
   if (cur?.phase === 'starting' || cur?.phase === 'sending') return
   store.claudeLogin[id] = { phase: 'starting', url: '', msg: '' }
   try {
-    store.claudeLogin[id] = { phase: 'link', url: (await api.startClaudeLogin(id)).url, msg: '' }
+    store.claudeLogin[id] = { phase: 'link', url: (await api.startClaudeLogin(id, email)).url, msg: '' }
   } catch (e) {
     if (e instanceof SignedOut) return fail(e)
     store.claudeLogin[id] = { phase: 'error', url: '', msg: errText(e) }
@@ -635,8 +643,8 @@ export async function startClaudeLogin(id: string) {
   loadActivity()
 }
 
-// sign out, then start a fresh sign-in so another account can be used: the callout appears once a poll sees the credentials gone, already holding the new link
-export async function switchClaudeAccount(id: string) {
+// sign out (which revokes the old login), then start a fresh sign-in so another account can be used, or with `email` the same one again: the callout appears once a poll sees the credentials gone, already holding the new link
+export async function switchClaudeAccount(id: string, email?: string) {
   const cur = store.claudeLogin[id]
   if (cur?.phase === 'starting' || cur?.phase === 'sending') return
   store.claudeLogin[id] = { phase: 'starting', url: '', msg: '' }
@@ -650,7 +658,8 @@ export async function switchClaudeAccount(id: string) {
   toast('Claude signed out')
   await poll({ force: true })
   delete store.claudeLogin[id]
-  await startClaudeLogin(id)
+  delete store.claudeAuth[id]
+  await startClaudeLogin(id, email)
 }
 
 export async function sendClaudeCode(id: string, code: string) {

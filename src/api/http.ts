@@ -49,9 +49,10 @@ export const http: Api = {
   applyConfig: (id, cfg) => req('POST', `/api/containers/${id}/config`, cfg),
   getVscode: id => req('GET', `/api/containers/${id}/vscode`),
   replaceVscode: id => req('POST', `/api/containers/${id}/vscode`),
-  startClaudeLogin: id => req('POST', `/api/containers/${id}/claude-login`),
+  startClaudeLogin: (id, email) => req('POST', `/api/containers/${id}/claude-login`, email ? { email } : {}),
   sendClaudeCode: (id, code) => req('POST', `/api/containers/${id}/claude-login/code`, { code }),
   claudeLogout: id => req('POST', `/api/containers/${id}/claude-logout`),
+  getClaudeAuth: id => req('GET', `/api/containers/${id}/claude-auth`),
   pullClaudeConfig: id => req('POST', `/api/containers/${id}/claude-config`),
   getClaudeConfigDiff: id => req('GET', `/api/containers/${id}/claude-config`),
 }

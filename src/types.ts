@@ -103,6 +103,8 @@ export interface RemoveResult { volumes: number; keys: number; warning?: string 
 export interface ConfigResult extends UpdateResult { warning?: string }
 // GET /api/containers/:id/claude-config: what ~/.claude changed since `commit`, the config commit it last downloaded, as a git diff ('' when nothing); truncated when cut at 200,000 bytes
 export interface ConfigDiff { commit: string; diff: string; truncated: boolean }
+// GET /api/containers/:id/claude-auth: the account Claude Code is signed in with and when that login reaches its time limit (ISO), after which it needs a new sign-in; null when signed out or the CLI does not say
+export interface ClaudeAuth { email: string | null; expiresAt: string | null }
 
 export interface Prefs {
   theme: 'system' | 'light' | 'dark'
