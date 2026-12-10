@@ -4,7 +4,7 @@ import type { CiFilter, CiSort } from '../lib/actions'
 
 // kept across tab switches, like Bench's search
 const q = ref('')
-const filter = ref<CiFilter>('all')
+const filter = ref<CiFilter>('running')
 const sort = ref<CiSort>('recent')
 const open = ref(new Set<string>())
 </script>
@@ -24,7 +24,7 @@ const router = useRouter()
 const list = computed(() => store.actions ?? [])
 const rows = computed(() => filterRepos(list.value, q.value, filter.value, sort.value))
 const n = computed(() => counts(list.value))
-const FILTERS = [['all', 'All'], ['running', 'Running'], ['failure', 'Failing'], ['success', 'Passing'], ['none', 'No CI']] as const
+const FILTERS = [['running', 'Running'], ['failure', 'Failing'], ['success', 'Passing'], ['none', 'No CI'], ['all', 'All']] as const
 const SORTS = [['recent', 'Latest activity'], ['status', 'Status first'], ['failure', 'Latest failure'], ['name', 'Name']] as const
 const container = (name: string | null) => (name ? store.containers.find(c => c.name === name) : undefined)
 
