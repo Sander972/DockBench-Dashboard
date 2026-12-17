@@ -1045,3 +1045,54 @@ test('a failing tunnel service answers 502 without the token', async () => {
     dockerFake = null
   }
 })
+
+test('tunnel reset: deletes the tunnel login, restarts, then frees the tunnel; refuses a stopped container', async () => {
+  await Bun.write(join(dir, 'github.json'), JSON.stringify({ login: 'octocat', id: 1, name: null, avatar_url: '', token: 'gho_tun' }))
+  let state = 'running'
+  let code = 0
+  const order: string[] = []
+  dockerFake = async (req) => {
+    const path = new URL(req.url).pathname
+    if (path === '/containers/json') return Response.json([{ Id: 'c1', Names: ['/dockbench-shop'], State: state, Image: 'x' }])
+    if (path === '/containers/c1/exec') return (order.push(`exec ${((await req.json()) as { Cmd: string[] }).Cmd.join(' ')}`), Response.json({ Id: 'e1' }, { status: 201 }))
+    if (path === '/exec/e1/start') return new Response('')
+    if (path === '/exec/e1/json') return Response.json({ ExitCode: code })
+    if (path === '/containers/c1/restart') return (order.push('restart'), new Response(null, { status: 204 }))
+    return new Response('down', { status: 500 })
+  }
+  const seen = tunnelService([{ id: 't-1', name: 'shop', online: true }, { id: 't-2', name: 'other' }])
+  const reset = () => post('/api/containers/c1/tunnel-reset')
+  try {
+    expect((await fetch(`${base}/api/containers/c1/tunnel-reset`, { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(401)
+    expect((await post('/api/containers/c1/tunnel-reset', { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect((await post('/api/containers/nope/tunnel-reset')).status).toBe(404)
+    state = 'exited'
+    expect((await reset()).status).toBe(409)
+    expect(order).toEqual([])
+    state = 'running'
+    const res = await reset()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ tunnels: 1 })
+    expect(order).toEqual(['exec rm -f /home/dev/.vscode/cli/token.json /home/dev/.vscode/cli/code_tunnel.json', 'restart'])
+    expect(seen.deleted).toEqual(['euw/t-1'])
+
+    // the rm failed: no restart, nothing freed
+    order.length = 0
+    seen.deleted.length = 0
+    code = 1
+    expect((await reset()).status).toBe(502)
+    expect(order).toEqual(['exec rm -f /home/dev/.vscode/cli/token.json /home/dev/.vscode/cli/code_tunnel.json'])
+    expect(seen.deleted).toEqual([])
+
+    // the tunnel service fails after the restart: done, with a warning
+    code = 0
+    externalFake = null
+    tunnelService([], { listStatus: 500 })
+    const warned = (await (await reset()).json()) as { tunnels: number; warning?: string }
+    expect(warned.tunnels).toBe(0)
+    expect(warned.warning).toContain('Could not unregister the VS Code tunnel shop')
+  } finally {
+    dockerFake = null
+    externalFake = null
+  }
+})

@@ -832,6 +832,50 @@ export const routes = {
     }),
   },
 
+  // { tunnels, warning? }: frees a running container's VS Code tunnel for good. Its tunnel login and tunnel id go from the volume first and the restart drops the running code tunnel, so nothing can recreate the tunnel before it is unregistered; the container comes back asking for a new tunnel login. A tunnel service failure after the restart only warns.
+  '/api/containers/:id/tunnel-reset': {
+    POST: auth(async (req: BunRequest<'/api/containers/:id/tunnel-reset'>, server) => {
+      server.timeout(req, 0)
+      const c = await dockbench(req.params.id)
+      if (c.state !== 'running') return json({ error: `${c.name} is not running` }, 409)
+      return withPending(c.id, c.name, 'restart', async () => {
+        const started = Date.now()
+        let calls: ApiCall[] = []
+        try {
+          const r = await execRun(env.dockerHost, c.id, ['rm', '-f', '/home/dev/.vscode/cli/token.json', '/home/dev/.vscode/cli/code_tunnel.json'], { timeoutMs: 30_000, workDir: '/home/dev' })
+          calls = r.calls
+          if (r.exitCode !== 0) throw new Error(`Could not delete the tunnel login: ${lastLine(r.output) || `exit code ${r.exitCode}`}`)
+          const restart: ApiCall = { method: 'POST', path: `/containers/${c.id.slice(0, 12)}/restart`, status: null }
+          calls.push(restart)
+          restart.status = await containerPost(env.dockerHost, c.id, 'restart')
+          inspects.forget(c.id)
+          const name = tunnelName(c.name)
+          let tunnels = 0
+          let warning: string | undefined
+          try {
+            const a = await requireAccount()
+            for (const t of (await listTunnels(a.token)).filter((t) => t.name === name)) {
+              const del: ApiCall = { method: 'DELETE', path: `/tunnels/${t.id}`, status: null }
+              calls.push(del)
+              await deleteTunnel(a.token, t.cluster, t.id)
+              del.status = 204
+              tunnels++
+            }
+          } catch (e) {
+            warning = `Could not unregister the VS Code tunnel ${name}: ${errMsg(e)}. Unregister it in Settings > VS Code tunnels.`
+          }
+          tunnelCache.reset()
+          await log(req, server, 'Tunnel reset', c.name, { calls, ms: Date.now() - started, ...(warning && { note: warning }) })
+          return json({ tunnels, ...(warning && { warning }) })
+        } catch (e) {
+          calls = (e as { calls?: ApiCall[] }).calls ?? calls
+          await log(req, server, 'Tunnel reset failed', c.name, { ok: false, note: errMsg(e), calls, ms: Date.now() - started })
+          return json({ error: errMsg(e), calls }, e instanceof HttpError ? e.status : 502)
+        }
+      })
+    }),
+  },
+
   // { ok: true } once claude accepted the code. One wrong code ends the attempt (the CLI exits), so the next try starts again.
   '/api/containers/:id/claude-login/code': {
     POST: auth(async (req: BunRequest<'/api/containers/:id/claude-login/code'>, server) => {
