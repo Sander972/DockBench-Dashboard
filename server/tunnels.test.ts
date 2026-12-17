@@ -73,3 +73,19 @@ test('tunnelName is the project cut to 20 characters', () => {
   expect(tunnelName('dockbench-m700-reverse-engineering')).toBe('m700-reverse-enginee')
   expect(tunnelName('dockbench-canzoniere')).toBe('canzoniere')
 })
+
+test('tunnelLimited flags running containers without a connected tunnel only while the account is full without their tunnel', async () => {
+  const { tunnelLimited } = await import('./tunnels')
+  const t = (name: string) => ({ cluster: 'euw', id: name, name, online: true, lastSeen: null })
+  const full = Array.from({ length: 10 }, (_, i) => t(`n${i}`))
+  const rows = [
+    { name: 'dockbench-new', running: true, tunnel: 'waiting_for_login' },
+    { name: 'dockbench-n1', running: true, tunnel: 'down' },
+    { name: 'dockbench-ok', running: true, tunnel: 'connected' },
+    { name: 'dockbench-off', running: false, tunnel: null },
+    { name: 'dockbench-odd', running: true, tunnel: 'unknown' },
+  ]
+  expect([...tunnelLimited(rows, full)].sort()).toEqual(['dockbench-new', 'dockbench-odd'])
+  expect(tunnelLimited(rows, full.slice(1)).size).toBe(0)
+  expect(tunnelLimited(rows, null).size).toBe(0)
+})

@@ -32,6 +32,13 @@ describe('verdict, handoff 6.1', () => {
     expect(w({ statusError: 'starting', status: null, deviceCode: { code: 'AAAA-BBBB', kind: 'gh' } })).toBe('warn Login needed *')
   })
   it('status dead', () => expect(w({ statusError: 'dead' })).toBe('bad Status down'))
+  it('tunnel limit, unless a tunnel device code waits', () => {
+    expect(w({ tunnelLimit: true, status: st({ tunnel: 'waiting_for_login' }) })).toBe('bad Tunnel limit')
+    expect(w({ tunnelLimit: true, status: st({ tunnel: 'waiting_for_login' }), deviceCode: { code: 'AB12-CD34', kind: 'tunnel' } })).toBe('warn Tunnel login *')
+    expect(w({ tunnelLimit: true, status: st({ tunnel: 'down' }) })).toBe('bad Tunnel limit')
+    expect(w({ tunnelLimit: true, status: st({ tunnel: 'unknown' }) })).toBe('bad Tunnel limit')
+    expect(w({ tunnelLimit: false, status: st({ tunnel: 'down' }) })).toBe('bad Tunnel down')
+  })
   it('tunnel states', () => {
     expect(w({ status: st({ tunnel: 'waiting_for_login' }) })).toBe('warn Tunnel login *')
     expect(w({ status: st({ tunnel: 'down' }) })).toBe('bad Tunnel down')

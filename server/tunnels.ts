@@ -44,3 +44,10 @@ export async function deleteTunnel(token: string, cluster: string, id: string): 
   if (!SAFE.test(cluster) || !SAFE.test(id)) throw new HttpError(400, 'invalid tunnel cluster or id')
   await call(token, `https://${cluster}.rel.tunnels.api.visualstudio.com/tunnels/${id}?${VERSION}`, 'DELETE')
 }
+
+// names of the running containers whose /status reports a tunnel that is not connected while the account holds TUNNEL_LIMIT tunnels and none named after them: their code tunnel cannot create one. A container without /status (tunnel null) is never flagged.
+export function tunnelLimited(rows: { name: string; running: boolean; tunnel: string | null }[], tunnels: Tunnel[] | null): Set<string> {
+  if (!tunnels || tunnels.length < TUNNEL_LIMIT) return new Set()
+  const names = new Set(tunnels.map((t) => t.name))
+  return new Set(rows.filter((r) => r.running && r.tunnel && r.tunnel !== 'connected' && !names.has(tunnelName(r.name))).map((r) => r.name))
+}

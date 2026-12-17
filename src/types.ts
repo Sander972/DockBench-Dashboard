@@ -51,6 +51,8 @@ export interface DevContainer {
   pending: Pending | null
   // device code parsed by the server from the log tail (gh "one-time code: X" or code tunnel "use code X")
   deviceCode: { code: string; kind: 'gh' | 'tunnel' } | null
+  // the tunnel is not connected while the GitHub account already holds its 10 VS Code tunnels, none named after this container (missing from older servers)
+  tunnelLimit?: boolean
   // last "fatal:" line of the log, shown in the restart-loop callout
   lastError: string | null
   // image reference the container was created from; imageUpdate is true when the registry has a newer one, null while unknown

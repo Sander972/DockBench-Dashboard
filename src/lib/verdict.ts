@@ -22,6 +22,8 @@ export function verdict(c: DevContainer): Verdict {
   if (c.statusError === 'starting') return v('warn', c.deviceCode ? 'Login needed' : 'Starting', true)
   if (c.statusError === 'dead') return v('bad', 'Status down')
   const t = c.status?.tunnel
+  // the account's 10 tunnels are taken, so this one cannot be created; a waiting device code comes first, since the create is tried only after the login
+  if (c.tunnelLimit && !(t === 'waiting_for_login' && c.deviceCode?.kind === 'tunnel')) return v('bad', 'Tunnel limit')
   if (t === 'waiting_for_login') return v('warn', 'Tunnel login', true)
   if (t === 'down') return v('bad', 'Tunnel down')
   if (t === 'unknown') return v('warn', 'Tunnel unknown')

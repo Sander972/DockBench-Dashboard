@@ -14,7 +14,7 @@ import { createCollector, history as collectorHistory, WINDOWS, type Window } fr
 import { cpusetFor, createStack, deleteStack, findStack, fromStackFile, patchEnv, pullImage, putStack, readStack, redeployStack, STACK_FILE, stackEnv, TELEGRAM_STACK_FILE, vscodeEnv } from './portainer'
 import { afterFailedCreate, deploy, DeployFailure, REPO_RE, validateDeploy } from './deploy'
 import { deleteKeys, keyTitle, removeStack, stackKeys } from './remove'
-import { deleteTunnel, listTunnels, TUNNEL_LIMIT, tunnelName } from './tunnels'
+import { deleteTunnel, listTunnels, TUNNEL_LIMIT, tunnelLimited, tunnelName, type Tunnel } from './tunnels'
 import { generateDeployKey } from './sshkey'
 import { deviceCode, fetchStatus, imageChecker, inspectCache, lastError, shared, statusTracker, ttlCache, updateAvailable } from './containers'
 import { botName, fetchBotStatus, getMe, setupCode, telegramEnv, TELEGRAM_IMAGE, TELEGRAM_NAME, validToken, type BotStatus } from './telegram'
@@ -283,6 +283,9 @@ async function hostView() {
 // the GitHub account's VS Code tunnels, read at most once a minute; every change the dashboard makes to them resets it
 const tunnelCache = ttlCache(60_000, async () => listTunnels((await requireAccount()).token))
 
+// the same list for the Tunnel limit flag on the live tick, which never waits on it: null until the first answer
+const tunnelPeek = shared(30_000, () => tunnelCache(), null as Tunnel[] | null)
+
 // TunnelsView in src/types.ts: every tunnel of the account, with the dev container named after it
 async function tunnelsView() {
   const [tunnels, rows] = await Promise.all([tunnelCache(), listDockbench(env.dockerHost)])
@@ -329,7 +332,11 @@ async function containersView() {
       config: x.config,
     }
   }))
-  return views.filter((v) => v !== null)
+  const shown = views.filter((v) => v !== null)
+  // the tunnel list is only read while some running container's tunnel is not connected
+  const off = shown.map((v) => ({ name: v.name, running: v.state === 'running', tunnel: v.status?.tunnel ?? null }))
+  const limited = tunnelLimited(off, off.some((o) => o.running && o.tunnel && o.tunnel !== 'connected') ? tunnelPeek() : null)
+  return shown.map((v) => ({ ...v, tunnelLimit: limited.has(v.name) }))
 }
 
 // the SSE feed: hostView never throws, containersView throws when Docker is down, which the feed reports as a `down` event
