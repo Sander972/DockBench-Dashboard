@@ -12,9 +12,10 @@ test('parseTunnels reads the service shape and skips malformed entries', () => {
     { cluster: 'euw', id: 'a-b-1', name: 'canzoniere', online: false, lastSeen: '2026-12-10T14:48:23Z' },
     { cluster: 'euw', id: 'c-d-2', name: 'bimmerbuddy', online: true, lastSeen: null },
   ])
-  expect(parseTunnels({})).toEqual([])
-  expect(parseTunnels(null)).toEqual([])
+  expect(parseTunnels({ value: [] })).toEqual([])
   expect(parseTunnels({ value: [{ value: 'x' }] })).toEqual([])
+  // an answer of another shape must not read as an empty account: the count would show 0 and remove would leave the tunnel without a warning
+  for (const bad of [{}, null, 'x', { value: 'x' }]) expect(() => parseTunnels(bad)).toThrow('unexpected answer')
 })
 
 test('a tunnel without labels is named by its id', () => {
@@ -88,4 +89,13 @@ test('tunnelLimited flags running containers without a connected tunnel only whi
   expect([...tunnelLimited(rows, full)].sort()).toEqual(['dockbench-new', 'dockbench-odd'])
   expect(tunnelLimited(rows, full.slice(1)).size).toBe(0)
   expect(tunnelLimited(rows, null).size).toBe(0)
+})
+
+test('a 200 answer that is not the tunnel list rejects instead of listing nothing', async () => {
+  const spy = spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<html>sign in</html>', { status: 200 }))
+  try {
+    await expect(listTunnels('t0k')).rejects.toThrow('unexpected answer')
+  } finally {
+    spy.mockRestore()
+  }
 })

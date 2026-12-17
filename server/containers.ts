@@ -22,6 +22,8 @@ export interface DevContainerStatus {
 // the newest device code in the log tail: gh prints "one-time code: XXXX-XXXX", code tunnel "use code XXXX-XXXX"
 export function deviceCode(lines: string[]): { code: string; kind: 'gh' | 'tunnel' } | null {
   for (let i = lines.length - 1; i >= 0; i--) {
+    // the image's tunnel loop restarted code tunnel here (DockBench tunnel-loop.sh): every code above this line is used or expired
+    if (lines[i].startsWith('code tunnel exited (status')) return null
     const gh = lines[i].match(/one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})/)
     if (gh) return { code: gh[1], kind: 'gh' }
     const tunnel = lines[i].match(/use code ([A-Z0-9]{4}-[A-Z0-9]{4})/)

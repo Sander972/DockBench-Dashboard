@@ -170,3 +170,9 @@ test('a failed entrypoint check reads as still setting up', async () => {
   const view = statusTracker(() => Promise.reject(new Error('refused')), () => Promise.reject(new Error('Docker top returned 500')), 20, 0)
   for (let i = 0; i < 3; i++) expect((await view('a', 'x', 't1', true, '/opt/dockbench/entrypoint.sh')).statusError).toBe('starting')
 })
+
+test('deviceCode ignores codes from before the tunnel loop restarted code tunnel', () => {
+  const used = ['To grant access to the server, please log into https://github.com/login/device and use code ABCD-1234', 'error Could not create tunnel with name: shop', 'code tunnel exited (status 1), retrying in 30 s']
+  expect(deviceCode(used)).toBeNull()
+  expect(deviceCode([...used, 'please log into https://github.com/login/device and use code WXYZ-9876'])).toEqual({ code: 'WXYZ-9876', kind: 'tunnel' })
+})

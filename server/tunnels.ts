@@ -1,4 +1,4 @@
-// The GitHub account's VS Code tunnels, read and deleted through Microsoft's tunnel service with the dashboard's GitHub token. The API is the one the VS Code CLI uses and is not documented for this, so answers are parsed defensively: anything unexpected is skipped, never thrown.
+// The GitHub account's VS Code tunnels, read and deleted through Microsoft's tunnel service with the dashboard's GitHub token. The API is the one the VS Code CLI uses and is not documented for this, so answers are parsed defensively: a malformed entry is skipped, an answer of another shape throws.
 import { HttpError } from './http'
 
 // GitHub's TunnelsPerUserPerCluster limit, as the service names it in its refusal
@@ -15,7 +15,9 @@ const SAFE = /^[a-z0-9-]{1,64}$/
 export function parseTunnels(body: unknown): Tunnel[] {
   const out: Tunnel[] = []
   const regions = (body as { value?: unknown } | null)?.value
-  for (const r of Array.isArray(regions) ? regions : []) {
+  // a whole answer of another shape throws: read as no tunnels, the count would show 0 and remove would silently leave the tunnel
+  if (!Array.isArray(regions)) throw new Error('Tunnel service gave an unexpected answer')
+  for (const r of regions) {
     const list = (r as { value?: unknown } | null)?.value
     for (const t of Array.isArray(list) ? list : []) {
       const x = t as { clusterId?: unknown; tunnelId?: unknown; labels?: unknown; status?: { hostConnectionCount?: unknown; lastHostConnectionTime?: unknown } }
