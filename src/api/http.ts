@@ -56,4 +56,7 @@ export const http: Api = {
   getClaudeAuth: id => req('GET', `/api/containers/${id}/claude-auth`),
   pullClaudeConfig: id => req('POST', `/api/containers/${id}/claude-config`),
   getClaudeConfigDiff: id => req('GET', `/api/containers/${id}/claude-config`),
+  getTunnels: () => req('GET', '/api/tunnels'),
+  unregisterTunnel: (cluster, id) => req('POST', `/api/tunnels/${encodeURIComponent(cluster)}/${encodeURIComponent(id)}/unregister`),
+  resetTunnel: id => req('POST', `/api/containers/${id}/tunnel-reset`),
 }

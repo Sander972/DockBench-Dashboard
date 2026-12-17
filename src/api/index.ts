@@ -1,4 +1,4 @@
-import type { ActivityEvent, ApiCall, ClaudeAuth, ConfigDiff, ConfigResult, ContainerAction, ContainerConfig, DeployRequest, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, ImageCheck, RepoActions, SelfUpdateResult, Session, SystemStatus, TelegramClaim, TelegramStatus, RemoveResult, UpdateResult, UsageWindow, Utilization } from '../types'
+import type { ActivityEvent, ApiCall, ClaudeAuth, ConfigDiff, ConfigResult, ContainerAction, ContainerConfig, DeployRequest, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, ImageCheck, RepoActions, SelfUpdateResult, Session, SystemStatus, TelegramClaim, TelegramStatus, RemoveResult, TunnelsView, UpdateResult, UsageWindow, Utilization } from '../types'
 import { http } from './http'
 
 export { SignedOut } from './errors'
@@ -67,6 +67,10 @@ export interface Api {
   pullClaudeConfig(id: string): Promise<{ commit: string }>
   // what ~/.claude changed since that commit
   getClaudeConfigDiff(id: string): Promise<ConfigDiff>
+  // the GitHub account's VS Code tunnels; unregister frees one, resetTunnel signs a running container's tunnel out, restarts it and frees its tunnel
+  getTunnels(): Promise<TunnelsView>
+  unregisterTunnel(cluster: string, id: string): Promise<void>
+  resetTunnel(id: string): Promise<{ tunnels: number; warning?: string }>
 }
 
 export const api: Api = http

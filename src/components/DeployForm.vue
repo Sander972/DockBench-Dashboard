@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { deploy, draftErrors, store } from '../store'
+import { deploy, draftErrors, loadTunnels, store } from '../store'
 import { projHelp, stackVars } from '../lib/deploy'
+import { deployTunnelNote } from '../lib/tunnels'
+import Led from './Led.vue'
 
 const e = draftErrors
 const cfgRepo = computed(() => store.session?.claudeConfigRepo ?? '')
 const vsSettings = computed(() => store.session?.vscodeSettings ?? '')
+const tunnelNote = computed(() => deployTunnelNote(store.tunnels))
+loadTunnels()
 </script>
 
 <template>
@@ -53,6 +57,8 @@ const vsSettings = computed(() => store.session?.vscodeSettings ?? '')
       <div class="sec-h"><h2 class="lbl" id="d3">3 · Review</h2><span class="src-note">Portainer stack</span></div>
       <pre class="term" tabindex="0" aria-label="Stack variables">{{ stackVars(store.draft, cfgRepo, vsSettings) }}</pre>
       <p class="fine">The server pulls the image, then creates the stack with <code>POST /api/stacks/create/standalone/string</code>. It runs the same way as your other stacks.</p>
+      <p v-if="store.tunnels && !tunnelNote" class="fine num">{{ store.tunnels.tunnels.length }} / {{ store.tunnels.limit }} VS Code tunnels used</p>
+      <div v-if="tunnelNote" class="callout" :class="tunnelNote.sev"><p><Led :sev="tunnelNote.sev" /> {{ tunnelNote.text }} <RouterLink to="/settings#tunnels">VS Code tunnels</RouterLink></p></div>
       <button id="deployBtn" type="button" class="btn pri full" :disabled="Object.keys(e).length > 0" @click="deploy">Deploy dockbench-{{ store.draft.project || '…' }}</button>
     </section>
   </div>

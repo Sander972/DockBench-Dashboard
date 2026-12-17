@@ -1,5 +1,5 @@
 import { computed, reactive, watch } from 'vue'
-import type { ActivityEvent, ApiCall, ClaudeAuth, ConfigDiff, ContainerAction, ContainerConfig, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, Pending, RepoActions, Session, SystemStatus, TelegramClaim, TelegramStatus, UsageWindow, Utilization } from './types'
+import type { ActivityEvent, ApiCall, ClaudeAuth, ConfigDiff, ContainerAction, ContainerConfig, DevContainer, DeviceSession, ExecResult, GitKind, GithubRepo, HostUsage, Pending, RepoActions, Session, SystemStatus, TelegramClaim, TelegramStatus, TunnelRow, TunnelsView, UsageWindow, Utilization } from './types'
 import { api, SignedOut } from './api'
 import { feedStale, openLive, sessionGone, staleSnapshot, type Live } from './api/live'
 import { prefs } from './composables/usePrefs'
@@ -36,6 +36,8 @@ export const store = reactive({
   signedOut: false, // sign-in heading says "Signed out"
   signin: { busy: null, msg: '', denied: null } as SignIn,
   devices: null as DeviceSession[] | null, // Settings: every signed-in device
+  tunnels: null as TunnelsView | null, // Settings and Deploy: the GitHub account's VS Code tunnels
+  tunnelsError: '', // why the last tunnel list failed
   // old container id to the new one after an image update recreated it, so an open detail can follow
   replaced: {} as Record<string, string>,
   host: null as HostUsage | null,
@@ -413,6 +415,7 @@ async function runAction(id: string, a: ContainerAction) {
     if (r.warning) toast(`${done}, but: ${r.warning}`, 15_000)
     else toast(done)
     loadActivity()
+    if (store.tunnels) loadTunnels()
     return
   }
   toast(a === 'stop' ? `Stopped ${name}`
@@ -466,6 +469,34 @@ async function runGit(id: string, kind: GitKind) {
 
 export async function loadDevices() {
   try { store.devices = await api.listSessions() } catch (e) { fail(e) }
+}
+
+/* ---------- VS Code tunnels ---------- */
+
+export async function loadTunnels() {
+  try {
+    store.tunnels = await api.getTunnels()
+    store.tunnelsError = ''
+  } catch (e) {
+    if (e instanceof SignedOut) return expire()
+    store.tunnelsError = errText(e)
+  }
+}
+
+export async function unregisterTunnel(t: TunnelRow) {
+  try { await api.unregisterTunnel(t.cluster, t.id) } catch (e) { fail(e); return }
+  toast(`Unregistered tunnel ${t.name}`)
+  await Promise.all([loadTunnels(), loadActivity()])
+}
+
+export async function resetTunnel(id: string) {
+  const name = find(id)?.name ?? 'the container'
+  let r: Awaited<ReturnType<typeof api.resetTunnel>>
+  try { r = await api.resetTunnel(id) } catch (e) { fail(e); loadActivity(); return }
+  const done = `Reset the tunnel of ${name}: log it in again with the new device code`
+  if (r.warning) toast(`${done}, but: ${r.warning}`, 15_000)
+  else toast(done)
+  await Promise.all([poll({ force: true }), loadTunnels(), loadActivity()])
 }
 
 export async function revokeDevice(d: DeviceSession) {

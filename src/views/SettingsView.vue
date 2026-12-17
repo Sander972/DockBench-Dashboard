@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { DeviceSession, SystemImage } from '../types'
-import { checkSystem, loadDevices, loadRepos, loadSystem, revokeDevice, setClaudeConfig, setSessionLimits, setVscodeSettings, signOut, signOutEverywhere, store, systemUpdate, toast } from '../store'
+import type { DeviceSession, SystemImage, TunnelRow } from '../types'
+import { checkSystem, loadDevices, loadRepos, loadSystem, loadTunnels, resetTunnel, revokeDevice, setClaudeConfig, setSessionLimits, setVscodeSettings, signOut, signOutEverywhere, store, systemUpdate, toast, unregisterTunnel } from '../store'
 import { prefs } from '../composables/usePrefs'
 import { now } from '../composables/useNow'
 import { ago, contrastNote } from '../lib/format'
@@ -45,6 +45,18 @@ async function saveVs() {
   vsSaving.value = false
 }
 loadSystem()
+loadTunnels()
+
+/* ---------- VS Code tunnels ---------- */
+
+const tunnelLine = (t: TunnelRow) => `${t.container ? t.container.name : 'not a DockBench container'} · ${t.online ? 'online' : t.lastSeen ? `last seen ${ago(t.lastSeen, now.value)}` : 'offline'}`
+const busyTunnel = ref('')
+async function freeTunnel(t: TunnelRow) {
+  busyTunnel.value = t.id
+  if (t.container?.running) await resetTunnel(t.container.id)
+  else await unregisterTunnel(t)
+  busyTunnel.value = ''
+}
 
 /* ---------- devices ---------- */
 
@@ -136,6 +148,21 @@ const early = () => toast('Keep holding to confirm')
       <fieldset v-if="canNotify()" class="set"><legend>Notifications</legend>
         <label class="check"><input type="checkbox" :checked="prefs.notify" @change="switchNotify"><span>System notifications</span><small>While the dashboard is in the background: a container that turns bad, a finished CI run, the end of a deploy or update. It keeps polling in the background while this is on, for as long as the browser lets it run.</small></label>
         <p v-if="notifyDenied" class="fine">The browser blocks notifications for this site. Allow them in its site settings, then switch this on again.</p>
+      </fieldset>
+    </div>
+    <div id="tunnels" class="plate">
+      <fieldset class="set"><legend>VS Code tunnels<template v-if="store.tunnels"> · {{ store.tunnels.tunnels.length }} / {{ store.tunnels.limit }}</template></legend>
+        <p class="fine">Tunnels of the GitHub account you signed in with. GitHub allows {{ store.tunnels?.limit ?? 10 }}; a container that cannot get one keeps running, but VS Code cannot connect to it. Removing a container frees its tunnel.</p>
+        <p v-if="store.tunnelsError" class="fine bad-msg">Could not read the tunnels: {{ store.tunnelsError }}</p>
+        <ul v-if="store.tunnels?.tunnels.length" class="pk-list">
+          <li v-for="t in store.tunnels.tunnels" :key="t.cluster + '/' + t.id">
+            <span><Led :sev="t.online ? 'ok' : 'off'" /> {{ t.name }}<small>{{ tunnelLine(t) }}</small></span>
+            <HoldButton :data-hold="'tunnel-' + t.id" class="sm" danger :disabled="busyTunnel === t.id" @confirm="freeTunnel(t)" @early="early">{{ busyTunnel === t.id ? 'Working…' : t.container?.running ? 'Hold to reset tunnel' : 'Hold to unregister' }}</HoldButton>
+          </li>
+        </ul>
+        <p v-else-if="store.tunnels" class="fine">No tunnel on this account.</p>
+        <p class="fine">Unregister frees a slot; a stopped container creates a new tunnel on its next start if a slot is free. For a running container, Reset tunnel signs its tunnel out, restarts it and frees the slot: it comes back asking for a new tunnel login, and takes a slot again once you log in.</p>
+        <div class="btns"><button type="button" class="btn sm" @click="loadTunnels">Refresh</button></div>
       </fieldset>
     </div>
     <div class="plate">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onUpdated, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { applyConfig, checkImages, containerAction, gitExec, loadClaudeAuth, loadClaudeDiff, loadLogs, loadVscode, pullClaudeConfig, refreshLogs, replaceVscode, store, switchClaudeAccount, toast, updateClaude, watchUsage } from '../store'
+import { applyConfig, checkImages, containerAction, gitExec, loadClaudeAuth, loadClaudeDiff, loadLogs, loadVscode, pullClaudeConfig, refreshLogs, replaceVscode, resetTunnel, store, switchClaudeAccount, toast, updateClaude, watchUsage } from '../store'
 import { prefs } from '../composables/usePrefs'
 import { useNow } from '../composables/useNow'
 import { ago, DISK_BUDGET, dur, gib, ms, repoLabel, repoUrl, since, toGiB, useCls } from '../lib/format'
@@ -82,6 +82,7 @@ const openReason = computed(() => {
   if (!run.value) return 'Start the container to open it.'
   if (k.statusError === 'starting') return 'Available once the tunnel is up.'
   if (k.statusError === 'dead') return 'Tunnel state unknown while /status is down. The link may still work.'
+  if (k.tunnelLimit && !showCode.value) return 'No tunnel: all 10 on your GitHub account are in use.'
   if (st.value?.tunnel === 'waiting_for_login') return 'Approve the tunnel first.'
   if (st.value && st.value.tunnel !== 'connected') return 'The tunnel is not connected. Restart the container to reconnect it.'
   return `Opens only for the GitHub account that approved tunnel "${tn.value}".`
@@ -246,6 +247,7 @@ onUpdated(() => {
         <p v-if="c.lastError">{{ c.lastError }}</p>
         <p>Check REPO_URL in the Portainer stack. The container's deploy key must open this repo, or, when deployed with the gh login, the GitHub account it signed in with must have access. Stopping it ends the loop.</p>
       </div>
+      <div v-if="c.tunnelLimit && !showCode" class="callout bad"><h3><Led sev="bad" />VS Code tunnel limit reached</h3><p>All 10 VS Code tunnels on your GitHub account are in use, so this container cannot create its own. It keeps running and retries every 30&nbsp;s. Free one in <RouterLink to="/settings#tunnels">Settings &gt; VS Code tunnels</RouterLink>.</p></div>
       <ClaudeLoginCallout v-if="showClaude" :id="c.id" />
 
       <div class="plate panel">
@@ -319,6 +321,7 @@ onUpdated(() => {
               <HoldButton v-if="run || c.state === 'restarting'" data-hold="stop" class="sm" danger :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="containerAction(c.id, 'stop')" @early="early">Hold to stop</HoldButton>
               <button v-else type="button" class="btn sm pri" :aria-disabled="busy || undefined" @click="busy || containerAction(c.id, 'start')">Start</button>
               <HoldButton data-hold="update" class="sm" :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="containerAction(c.id, 'update')" @early="early">{{ c.pending === 'update' ? 'Updating…' : 'Hold to update' }}</HoldButton>
+              <HoldButton v-if="run" data-hold="tunnel-reset" class="sm" :disabled="busy" :title="'Sign ' + c.name + ' out of its VS Code tunnel, restart it and free the tunnel: it comes back asking for a new tunnel login'" @confirm="resetTunnel(c.id)" @early="early">Hold to reset tunnel</HoldButton>
             </div>
           </div>
           <template v-if="open('c')">
