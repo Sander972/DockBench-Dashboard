@@ -14,6 +14,7 @@ import { createCollector, history as collectorHistory, WINDOWS, type Window } fr
 import { cpusetFor, createStack, deleteStack, findStack, fromStackFile, patchEnv, pullImage, putStack, readStack, redeployStack, STACK_FILE, stackEnv, TELEGRAM_STACK_FILE, vscodeEnv } from './portainer'
 import { afterFailedCreate, deploy, DeployFailure, REPO_RE, validateDeploy } from './deploy'
 import { deleteKeys, keyTitle, removeStack, stackKeys } from './remove'
+import { deleteTunnel, listTunnels, TUNNEL_LIMIT, tunnelName } from './tunnels'
 import { generateDeployKey } from './sshkey'
 import { deviceCode, fetchStatus, imageChecker, inspectCache, lastError, shared, statusTracker, ttlCache, updateAvailable } from './containers'
 import { botName, fetchBotStatus, getMe, setupCode, telegramEnv, TELEGRAM_IMAGE, TELEGRAM_NAME, validToken, type BotStatus } from './telegram'
@@ -279,6 +280,21 @@ async function hostView() {
   return { ...docker[0], ...docker[1], ...usage, polledAt, reachable: true }
 }
 
+// the GitHub account's VS Code tunnels, read at most once a minute; every change the dashboard makes to them resets it
+const tunnelCache = ttlCache(60_000, async () => listTunnels((await requireAccount()).token))
+
+// TunnelsView in src/types.ts: every tunnel of the account, with the dev container named after it
+async function tunnelsView() {
+  const [tunnels, rows] = await Promise.all([tunnelCache(), listDockbench(env.dockerHost)])
+  return {
+    limit: TUNNEL_LIMIT,
+    tunnels: tunnels.map((t) => {
+      const c = rows.find((r) => tunnelName(r.name) === t.name)
+      return { ...t, container: c ? { id: c.id, name: c.name, running: c.state === 'running' } : null }
+    }),
+  }
+}
+
 // DevContainer in src/types.ts. /status is waited on for up to 2 s per container; usage comes from the collector by id (0 for a container it has not sampled yet or when it does not answer), disk sizes and registry digests from caches, so none of them holds a poll up.
 async function containersView() {
   const [rows, snap] = await Promise.all([listDockbench(env.dockerHost), collector.latest()])
@@ -475,6 +491,38 @@ export const routes = {
   }),
   // Server-Sent Events: `snapshot` {host, containers} every 2 s, `down` {error} while Docker does not answer, `signed-out` {} then close when the session is gone. Cached nowhere (no-store, X-Accel-Buffering: no for nginx).
   '/api/live': auth(async (req: BunRequest<'/api/live'>, server) => { server.timeout(req, 0); return live.handle(sessionId(req)!) }),
+
+  // TunnelsView in src/types.ts; 502 { error } when the tunnel service does not answer
+  '/api/tunnels': auth(async () => {
+    try {
+      return json(await tunnelsView())
+    } catch (e) {
+      return json({ error: errMsg(e) }, e instanceof HttpError ? e.status : 502)
+    }
+  }),
+
+  // {} once the tunnel is gone from the account (already gone counts); its container, if any, gets a new one on its next start when a slot is free
+  '/api/tunnels/:cluster/:id/unregister': {
+    POST: auth(async (req: BunRequest<'/api/tunnels/:cluster/:id/unregister'>, server) => {
+      const { cluster, id } = req.params
+      const call: ApiCall = { method: 'DELETE', path: `/tunnels/${id.slice(0, 64)}`, status: null }
+      const started = Date.now()
+      let name = id.slice(0, 64)
+      try {
+        const a = await requireAccount()
+        await deleteTunnel(a.token, cluster, id)
+        call.status = 204
+        name = (await tunnelCache().catch(() => [])).find((t) => t.cluster === cluster && t.id === id)?.name ?? name
+        tunnelCache.reset()
+        await log(req, server, 'Unregistered tunnel', name, { calls: [call], ms: Date.now() - started })
+        return json({})
+      } catch (e) {
+        tunnelCache.reset()
+        await log(req, server, 'Unregister tunnel failed', name, { ok: false, note: errMsg(e), calls: [call], ms: Date.now() - started })
+        return json({ error: errMsg(e) }, e instanceof HttpError ? e.status : 502)
+      }
+    }),
+  },
 
   '/api/containers/:id/logs': auth(async (req: BunRequest<'/api/containers/:id/logs'>) => {
     const c = await dockbench(req.params.id)

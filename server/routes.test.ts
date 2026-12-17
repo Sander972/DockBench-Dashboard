@@ -14,12 +14,12 @@ const docker = Bun.serve({ port: 0, fetch: async (req) => (dockerFake ? dockerFa
 // Portainer that fails everything unless a test swaps in its own fake
 let portainerFake: ((req: Request) => Response | Promise<Response>) | null = null
 const portainer = Bun.serve({ port: 0, fetch: (req) => (portainerFake ? portainerFake(req) : new Response('down', { status: 500 })) })
-// api.github.com, api.telegram.org and GitHub's OAuth token endpoint are hardcoded, so a test that needs them sets externalFake, which answers for those only; every other fetch goes out unchanged
+// api.github.com, api.telegram.org, GitHub's OAuth token endpoint and the VS Code tunnel service are hardcoded, so a test that needs them sets externalFake, which answers for those only; every other fetch goes out unchanged
 let externalFake: ((req: Request) => Response | Promise<Response>) | null = null
 const realFetch = globalThis.fetch
 globalThis.fetch = Object.assign((input: string | URL | Request, init?: BunFetchRequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  return externalFake && /^https:\/\/(api\.github\.com|api\.telegram\.org|github\.com\/login\/oauth)\//.test(url) ? Promise.resolve(externalFake(input instanceof Request ? input : new Request(url, init))) : realFetch(input, init)
+  return externalFake && /^https:\/\/(api\.github\.com|api\.telegram\.org|github\.com\/login\/oauth|[a-z0-9-]+\.rel\.tunnels\.api\.visualstudio\.com)\//.test(url) ? Promise.resolve(externalFake(input instanceof Request ? input : new Request(url, init))) : realFetch(input, init)
 }, realFetch)
 // bun test runs every server test file in one process, so the next files get the real fetch back
 afterAll(() => { globalThis.fetch = realFetch })
@@ -967,6 +967,76 @@ test('an expiring GitHub token is renewed once before it runs out and saved; a r
     await Bun.write(join(dir, 'github.json'), JSON.stringify({ ...account, expiresAt: Date.now() - 1 }))
     externalFake = () => Response.json({ error: 'bad_refresh_token' })
     expect((await get()).status).toBe(401)
+  } finally {
+    externalFake = null
+    dockerFake = null
+  }
+})
+
+// the tunnel service: a list holding the given tunnels (labels[0] is the name), DELETEs recorded in `deleted`
+const tunnelBody = (ts: { id: string; name: string; online?: boolean }[]) => ({ value: [{ clusterId: 'euw', value: ts.map((t) => ({ clusterId: 'euw', tunnelId: t.id, labels: [t.name], status: { hostConnectionCount: t.online ? 1 : 0 } })) }] })
+function tunnelService(ts: { id: string; name: string; online?: boolean }[], opts: { listStatus?: number; deleteStatus?: number } = {}) {
+  const seen = { lists: 0, deleted: [] as string[] }
+  externalFake = (req) => {
+    const u = new URL(req.url)
+    if (!u.hostname.endsWith('.rel.tunnels.api.visualstudio.com')) return new Response('unexpected', { status: 500 })
+    if (req.method === 'DELETE') { seen.deleted.push(`${u.hostname.split('.')[0]}/${u.pathname.split('/').pop()}`); return new Response(null, { status: opts.deleteStatus ?? 204 }) }
+    seen.lists++
+    return opts.listStatus ? new Response('tunnel service down', { status: opts.listStatus }) : Response.json(tunnelBody(ts))
+  }
+  return seen
+}
+const tunnelDocker = (rows: { id: string; name: string; state: string }[]) => (req: Request) => new URL(req.url).pathname === '/containers/json' ? Response.json(rows.map((r) => ({ Id: r.id, Names: [`/${r.name}`], State: r.state, Image: 'x' }))) : new Response('down', { status: 500 })
+const post = (path: string, headers: Record<string, string> = {}) => fetch(base + path, { method: 'POST', headers: { cookie: session, 'sec-fetch-site': 'same-origin', ...headers } })
+
+test('tunnel routes need a session and refuse cross-site writes', async () => {
+  expect((await fetch(`${base}/api/tunnels`)).status).toBe(401)
+  expect((await fetch(`${base}/api/tunnels/euw/a-1/unregister`, { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(401)
+  expect((await post('/api/tunnels/euw/a-1/unregister', { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+})
+
+test('tunnels lists the account tunnels with their dev container, and unregister deletes and refreshes', async () => {
+  await Bun.write(join(dir, 'github.json'), JSON.stringify({ login: 'octocat', id: 1, name: null, avatar_url: '', token: 'gho_tun' }))
+  const seen = tunnelService([{ id: 'a-1', name: 'shop', online: true }, { id: 'b-2', name: 'laptop' }])
+  dockerFake = tunnelDocker([{ id: 'c1', name: 'dockbench-shop', state: 'running' }])
+  try {
+    const v = (await (await fetch(`${base}/api/tunnels`, { headers: { cookie: session } })).json()) as { limit: number; tunnels: { id: string; name: string; online: boolean; container: unknown }[] }
+    expect(v.limit).toBe(10)
+    expect(v.tunnels.map((t) => [t.id, t.name, t.online, t.container])).toEqual([['a-1', 'shop', true, { id: 'c1', name: 'dockbench-shop', running: true }], ['b-2', 'laptop', false, null]])
+    const lists = seen.lists
+    await fetch(`${base}/api/tunnels`, { headers: { cookie: session } })
+    expect(seen.lists).toBe(lists)
+    expect((await post('/api/tunnels/euw/b-2/unregister')).status).toBe(200)
+    expect(seen.deleted).toEqual(['euw/b-2'])
+    await fetch(`${base}/api/tunnels`, { headers: { cookie: session } })
+    expect(seen.lists).toBe(lists + 1)
+  } finally {
+    externalFake = null
+    dockerFake = null
+  }
+})
+
+test('unregister refuses a cluster or id that is not a plain slug, before calling the service', async () => {
+  const seen = tunnelService([])
+  try {
+    for (const path of ['/api/tunnels/EUW/a-1/unregister', '/api/tunnels/euw/a..b/unregister', '/api/tunnels/euw/A_1/unregister']) expect((await post(path)).status).toBe(400)
+    expect(seen.deleted).toEqual([])
+  } finally {
+    externalFake = null
+  }
+})
+
+test('a failing tunnel service answers 502 without the token', async () => {
+  await Bun.write(join(dir, 'github.json'), JSON.stringify({ login: 'octocat', id: 1, name: null, avatar_url: '', token: 'gho_secret_tun' }))
+  tunnelService([], { listStatus: 500 })
+  dockerFake = tunnelDocker([])
+  try {
+    await post('/api/tunnels/euw/zz-9/unregister') // resets the cache
+    externalFake = null
+    tunnelService([], { listStatus: 500 })
+    const res = await fetch(`${base}/api/tunnels`, { headers: { cookie: session } })
+    expect(res.status).toBe(502)
+    expect(await res.text()).not.toContain('gho_secret_tun')
   } finally {
     externalFake = null
     dockerFake = null

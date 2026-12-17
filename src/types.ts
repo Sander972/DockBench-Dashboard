@@ -99,6 +99,9 @@ export interface ImageCheck { image: string; imageId: string | null; at: number;
 export interface UpdateResult { id: string; name: string; calls: ApiCall[]; upToDate: boolean }
 // POST /api/containers/:id/remove: how many volumes and deploy keys went; warning when the stack is gone but a volume or deploy key could not be removed or the /home/dev volume was kept
 export interface RemoveResult { volumes: number; keys: number; warning?: string }
+// GET /api/tunnels: the GitHub account's VS Code tunnels (limit 10 per account), each with the dev container named after it, if any
+export interface TunnelRow { cluster: string; id: string; name: string; online: boolean; lastSeen: string | null; container: { id: string; name: string; running: boolean } | null }
+export interface TunnelsView { limit: number; tunnels: TunnelRow[] }
 // POST /api/containers/:id/config; warning when the config key turned off could not be removed from GitHub
 export interface ConfigResult extends UpdateResult { warning?: string }
 // GET /api/containers/:id/claude-config: what ~/.claude changed since `commit`, the config commit it last downloaded, as a git diff ('' when nothing); truncated when cut at 200,000 bytes
