@@ -407,8 +407,8 @@ async function runAction(id: string, a: ContainerAction) {
   if (n) n.pending = null
   // the container and its log are gone, so there is nothing to settle
   if (a === 'remove') {
-    const v = r.volumes ?? 0, k = r.keys ?? 0
-    const what = [v ? (v > 1 ? `its ${v} volumes` : 'its volume') : '', k ? (k > 1 ? `its ${k} deploy keys` : 'its deploy key') : ''].filter(Boolean).join(' and ')
+    const v = r.volumes ?? 0, k = r.keys ?? 0, t = r.tunnels ?? 0
+    const what = [v ? (v > 1 ? `its ${v} volumes` : 'its volume') : '', k ? (k > 1 ? `its ${k} deploy keys` : 'its deploy key') : '', t ? 'its VS Code tunnel' : ''].filter(Boolean).join(' and ')
     const done = `Removed ${name}${what ? `, ${what}` : ''}`
     if (r.warning) toast(`${done}, but: ${r.warning}`, 15_000)
     else toast(done)

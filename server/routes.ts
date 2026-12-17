@@ -543,7 +543,7 @@ export const routes = {
     }),
   },
 
-  // RemoveResult in src/types.ts: deletes the container's Portainer stack, then the container if compose left it, the stack's volumes (/home/dev, the workspace with any unpushed work) and its deploy keys on GitHub. Cannot be undone. Once the stack is gone a later failure only warns, in the answer and the log note.
+  // RemoveResult in src/types.ts: deletes the container's Portainer stack, then the container if compose left it, the stack's volumes (/home/dev, the workspace with any unpushed work) and its deploy keys on GitHub and its VS Code tunnel. Cannot be undone. Once the stack is gone a later failure only warns, in the answer and the log note.
   '/api/containers/:id/remove': {
     POST: auth(async (req: BunRequest<'/api/containers/:id/remove'>, server) => {
       server.timeout(req, 0)
@@ -559,17 +559,20 @@ export const routes = {
           if (!stack) throw new HttpError(409, `${c.name} is not a Portainer stack, so the dashboard cannot remove it. Remove it wherever it was started.`)
           const s = await step('GET', `/api/stacks/${stack.Id}`, 200, () => readStack(portainer, stack.Id))
           const title = keyTitle(s.env, c.name)
-          const { warnings, volumes, keys } = await removeStack({ stackId: stack.Id, containerId: id, homeVolume: x.homeVolume, title, keys: stackKeys(s.env) }, {
+          const { warnings, volumes, keys, tunnels } = await removeStack({ stackId: stack.Id, containerId: id, homeVolume: x.homeVolume, title, tunnel: tunnelName(c.name), keys: stackKeys(s.env) }, {
             deleteStack: () => deleteStack(portainer, stack.Id),
             removeContainer: () => removeContainer(env.dockerHost, id),
             listVolumes: () => stackVolumes(env.dockerHost, stack.Name),
             removeVolume: (name) => removeVolume(env.dockerHost, name),
             findKeys: (repo, readOnly) => findDeployKeys(a.token, repo, title, readOnly),
             deleteKey: (repo, keyId) => deleteDeployKey(a.token, repo, keyId),
+            listTunnels: () => listTunnels(a.token),
+            deleteTunnel: (t) => deleteTunnel(a.token, t.cluster, t.id),
           }, step)
+          tunnelCache.reset()
           const warning = warnings.join(' ') || undefined
           await log(req, server, 'Removed', c.name, { calls, ms: Date.now() - started, ...(warning && { note: warning }) })
-          return json({ volumes, keys, ...(warning && { warning }) })
+          return json({ volumes, keys, tunnels, ...(warning && { warning }) })
         } catch (e) {
           await log(req, server, 'Remove failed', c.name, { ok: false, note: errMsg(e), calls, ms: Date.now() - started })
           return json({ error: errMsg(e), calls }, e instanceof HttpError ? e.status : 502)

@@ -1,4 +1,5 @@
 import { normalizeRepo } from './github'
+import type { Tunnel } from './tunnels'
 
 export interface RemoveDeps {
   deleteStack: () => Promise<void>
@@ -8,6 +9,8 @@ export interface RemoveDeps {
   // keys titled dockbench-<project> on that repo with that read_only flag
   findKeys: (repo: string, readOnly: boolean) => Promise<{ id: number }[]>
   deleteKey: (repo: string, id: number) => Promise<void>
+  listTunnels: () => Promise<Tunnel[]>
+  deleteTunnel: (t: Tunnel) => Promise<void>
 }
 
 export type Step = <T>(method: string, path: string, okStatus: number, run: () => Promise<T>) => Promise<T>
@@ -30,8 +33,8 @@ export function stackKeys(env: { name: string; value: string }[]): { repo: strin
   return [...(repo ? [{ repo, readOnly: false }] : []), ...(config ? [{ repo: config, readOnly: true }] : [])]
 }
 
-// Deletes the stack, then whatever compose down leaves behind: the container if it is still there, the stack's volumes (/home/dev with the workspace) and its deploy keys on GitHub. Only the stack delete throws; after it there is no going back, so each later failure becomes a warning and the rest still runs. homeVolume is the volume the container mounted at /home/dev: when the stack's volume list lacks it, it stays (it may be external) and that is a warning, never silent. Answers how many volumes and keys went.
-export async function removeStack(i: { stackId: number; containerId: string; homeVolume: string | null; title: string; keys: { repo: string; readOnly: boolean }[] }, deps: RemoveDeps, step: Step): Promise<{ warnings: string[]; volumes: number; keys: number }> {
+// Deletes the stack, then whatever compose down leaves behind: the container if it is still there, the stack's volumes (/home/dev with the workspace), its deploy keys on GitHub and its VS Code tunnel (named `tunnel`) on the GitHub account. Only the stack delete throws; after it there is no going back, so each later failure becomes a warning and the rest still runs. homeVolume is the volume the container mounted at /home/dev: when the stack's volume list lacks it, it stays (it may be external) and that is a warning, never silent. Answers how many volumes, keys and tunnels went.
+export async function removeStack(i: { stackId: number; containerId: string; homeVolume: string | null; title: string; tunnel: string; keys: { repo: string; readOnly: boolean }[] }, deps: RemoveDeps, step: Step): Promise<{ warnings: string[]; volumes: number; keys: number; tunnels: number }> {
   await step('DELETE', `/api/stacks/${i.stackId}`, 204, deps.deleteStack)
   const warnings: string[] = []
   const soft = async (what: string, run: () => Promise<unknown>, hint = '') => {
@@ -48,5 +51,11 @@ export async function removeStack(i: { stackId: number; containerId: string; hom
       keys += await deleteKeys(k.repo, () => deps.findKeys(k.repo, k.readOnly), (id) => deps.deleteKey(k.repo, id), step)
     }, "Remove it under the repo's Settings > Deploy keys.")
   }
-  return { warnings, volumes, keys }
+  // the container is gone, so its code tunnel cannot recreate the tunnel: freeing it here keeps removed containers from filling the account's 10 slots
+  let tunnels = 0
+  await soft(`Could not unregister the VS Code tunnel ${i.tunnel}`, async () => {
+    const mine = (await step('GET', '/tunnels', 200, deps.listTunnels)).filter((t) => t.name === i.tunnel)
+    for (const t of mine) { await step('DELETE', `/tunnels/${t.id}`, 204, () => deps.deleteTunnel(t)); tunnels++ }
+  }, 'Unregister it in Settings > VS Code tunnels.')
+  return { warnings, volumes, keys, tunnels }
 }

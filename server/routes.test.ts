@@ -613,6 +613,7 @@ test('remove: refuses a non-stack container and a second remove, then deletes th
     expect(((await lone.json()) as { error: string }).error).toContain('is not a Portainer stack')
 
     stacks = [{ Id: 3, Name: 'dockbench-shop', EndpointId: 1 }]
+    const tun = tunnelService([{ id: 't-1', name: 'shop' }, { id: 't-2', name: 'shopping' }])
     let release = () => {}
     hold = new Promise((r) => { release = r })
     seen.length = 0
@@ -623,7 +624,8 @@ test('remove: refuses a non-stack container and a second remove, then deletes th
     release()
     const res = await first
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ volumes: 1, keys: 0 })
+    expect(await res.json()).toEqual({ volumes: 1, keys: 0, tunnels: 1 })
+    expect(tun.deleted).toEqual(['euw/t-1'])
     expect(seen).toContain('portainer DELETE /api/stacks/3')
     expect(seen).toContain('docker DELETE /containers/c1?force=true')
     expect(seen).toContain(`docker GET /volumes?filters=${encodeURIComponent(JSON.stringify({ label: ['com.docker.compose.project=dockbench-shop'] }))}`)
@@ -633,6 +635,7 @@ test('remove: refuses a non-stack container and a second remove, then deletes th
   } finally {
     dockerFake = null
     portainerFake = null
+    externalFake = null
   }
 })
 
