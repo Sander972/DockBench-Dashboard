@@ -2,4 +2,4 @@
 [tools]
 bun = "1"
 node = "26"
-rust = "1.91"
+rust = "1.100"
