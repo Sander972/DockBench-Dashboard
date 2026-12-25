@@ -28,8 +28,8 @@ onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visi
 
     <p v-if="!t" class="fine">{{ store.tg.loadError ? `Status unavailable: ${store.tg.loadError}` : 'Loading…' }}</p>
 
-    <section v-else-if="!t.deployed" class="plate dsec" aria-labelledby="tgNew">
-      <div class="sec-h"><h2 class="lbl" id="tgNew">Deploy the bot</h2><span class="src-note">Portainer stack</span></div>
+    <section v-else-if="!t.deployed" class="box pad" aria-labelledby="tgNew">
+      <div class="sec-h"><h2 id="tgNew">Deploy the bot</h2></div>
       <p class="fine">Create a bot with <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> (<code>/newbot</code>) and paste the token it gives you. It goes only to Telegram and into the stack.</p>
       <div class="field">
         <label for="tgToken">Bot token</label>
@@ -38,8 +38,8 @@ onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visi
       <button type="button" class="btn pri full" :disabled="!store.tg.token.trim() || !!store.tg.busy" @click="telegramAction('deploy')">{{ store.tg.busy === 'deploy' ? 'Deploying…' : 'Deploy dockbench-telegram' }}</button>
     </section>
 
-    <section v-else class="plate dsec" aria-labelledby="tgSetup">
-      <div class="sec-h"><h2 class="lbl" id="tgSetup">Setup</h2><span v-if="bot" class="src-note">@{{ bot }}</span></div>
+    <section v-else class="box pad" aria-labelledby="tgSetup">
+      <div class="sec-h"><h2 id="tgSetup">Setup</h2><span v-if="bot" class="src-note">@{{ bot }}</span></div>
       <ol class="steps">
         <li v-for="r in rows" :key="r.key">
           <Led :sev="r.ok ? 'ok' : r.bad ? 'bad' : 'warn'" /> {{ r.text }}
@@ -65,7 +65,7 @@ onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visi
       </div>
     </section>
 
-    <div v-if="store.tg.calls.length || store.tg.error" class="plate dsec" aria-live="polite">
+    <div v-if="store.tg.calls.length || store.tg.error" class="box pad" aria-live="polite">
       <ol class="trace num"><li v-for="(x, i) in store.tg.calls" :key="i"><span>{{ x.method }}</span><span class="p">{{ x.path }}</span><span :class="codeCls(x.status)">{{ x.status ?? (store.tg.error ? 'failed' : '…') }}</span></li></ol>
       <div v-if="store.tg.error" class="callout bad"><h3><Led sev="bad" />Failed</h3><p>{{ store.tg.error }}</p></div>
     </div>

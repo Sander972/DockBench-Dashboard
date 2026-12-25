@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import type { CiFilter, CiSort } from '../lib/actions'
 
-// kept across tab switches, like Bench's search
+// kept across tab switches, like the container search
 const q = ref('')
 const filter = ref<CiFilter>('running')
 const sort = ref<CiSort>('recent')
@@ -16,6 +16,7 @@ import { loadActions, store } from '../store'
 import { counts, filterRepos, REPO_SEV, REPO_WORD, runSev, runWord } from '../lib/actions'
 import { useNow } from '../composables/useNow'
 import { ago, since } from '../lib/format'
+import AppIcon from '../components/AppIcon.vue'
 import CiRuns from '../components/CiRuns.vue'
 import Led from '../components/Led.vue'
 
@@ -45,10 +46,10 @@ onBeforeUnmount(() => clearInterval(timer))
 
 <template>
   <div class="page">
-    <div class="page-h"><h1>Actions</h1><p>GitHub Actions of your repositories: what is running, whether the default branch passes, the last success and failure. Refreshed every 30 seconds.</p></div>
+    <div class="page-h"><h1>CI</h1><p>GitHub Actions of your repositories, refreshed every 30 seconds.</p></div>
 
     <div class="list-tools">
-      <label class="sr" for="aq">Search repositories</label><input id="aq" v-model="q" class="search" type="search" placeholder="Search repo, container, workflow, branch, commit" autocomplete="off" spellcheck="false">
+      <label class="sr" for="aq">Search repositories</label><input id="aq" v-model="q" class="search" type="search" placeholder="Search repos and runs" title="Looks at repos, containers, workflows, branches and commits" autocomplete="off" spellcheck="false">
       <label class="sort"><span class="sr">Sort by</span><select v-model="sort"><option v-for="[v, l] in SORTS" :key="v" :value="v">{{ l }}</option></select></label>
     </div>
     <div class="seg ci-seg" role="radiogroup" aria-label="Show">
@@ -56,15 +57,15 @@ onBeforeUnmount(() => clearInterval(timer))
     </div>
 
     <p v-if="store.actionsError" class="callout bad">{{ store.actionsError }}</p>
-    <ul v-if="!store.actions" class="list plate" aria-busy="true" aria-label="Loading repositories">
-      <li v-for="i in 6" :key="i" class="row"><div class="hit" aria-hidden="true"><span class="led" style="opacity:.4"></span><span class="rh"><span class="sk" :style="{ width: 40 + (i * 13) % 40 + '%', height: '14px' }"></span></span></div></li>
+    <ul v-if="!store.actions" class="box list" aria-busy="true" aria-label="Loading repositories">
+      <li v-for="i in 6" :key="i" class="row"><div class="hit" aria-hidden="true"><span class="led" style="opacity:.4"></span><span class="name"><span class="sk" :style="{ width: 40 + (i * 13) % 40 + '%', height: '14px' }"></span></span></div></li>
     </ul>
-    <div v-else-if="!rows.length" class="plate empty"><h3>{{ list.length ? 'No repository matches' : 'No repositories' }}</h3><p class="fine">{{ list.length ? 'Search looks at repo names, dev containers, workflows, branches and commit titles.' : 'The signed-in GitHub account sees no repository.' }}</p><button v-if="q || filter !== 'all'" type="button" class="btn" @click="q = ''; filter = 'all'">Show all</button></div>
-    <ul v-else class="list plate">
+    <div v-else-if="!rows.length" class="box empty"><h3>{{ list.length ? 'No repository matches' : 'No repositories' }}</h3><p class="fine">{{ list.length ? 'Search looks at repo names, dev containers, workflows, branches and commit titles.' : 'The signed-in GitHub account sees no repository.' }}</p><button v-if="q || filter !== 'all'" type="button" class="btn" @click="q = ''; filter = 'all'">Show all</button></div>
+    <ul v-else class="box list">
       <li v-for="a in rows" :key="a.repo" class="row ci-row">
-        <button type="button" class="hit" :aria-expanded="open.has(a.repo)" @click="toggle(a.repo)">
+        <button type="button" class="hit" :class="{ on: open.has(a.repo) }" :aria-expanded="open.has(a.repo)" @click="toggle(a.repo)">
           <Led :sev="REPO_SEV[a.state]" :blink="a.state === 'running'" />
-          <span class="rh"><span class="name"><span class="pre">{{ a.repo.split('/')[0] }}/</span>{{ a.repo.split('/')[1] }}</span><span class="state" :class="'s-' + REPO_SEV[a.state]">{{ REPO_WORD[a.state] }}</span></span>
+          <span class="name"><span class="pre">{{ a.repo.split('/')[0] }}/</span>{{ a.repo.split('/')[1] }}</span><span class="cols"><span class="state" :class="'s-' + REPO_SEV[a.state]">{{ REPO_WORD[a.state] }}</span></span><AppIcon name="down" />
           <span class="meta">
             <template v-if="a.running.length"><template v-for="(r, i) in a.running" :key="r.id">{{ i ? ' · ' : '' }}{{ r.workflow }} {{ runWord(r) }} {{ since(r.startedAt, now) }}</template></template>
             <template v-else-if="a.latest.length"><template v-for="(r, i) in a.latest" :key="r.id">{{ i ? ' · ' : '' }}<span :class="runSev(r) !== 'ok' && 's-' + runSev(r)">{{ r.workflow }} {{ runWord(r) }}</span> {{ ago(r.updatedAt, now) }}</template></template>
@@ -79,7 +80,7 @@ onBeforeUnmount(() => clearInterval(timer))
         </button>
         <div v-if="open.has(a.repo)" class="ci-detail">
           <CiRuns :a="a" />
-          <button v-if="container(a.deployedAs)" type="button" class="btn sm" @click="router.push('/bench/' + container(a.deployedAs)!.id)">Open {{ a.deployedAs }} on Bench</button>
+          <button v-if="container(a.deployedAs)" type="button" class="btn" @click="router.push('/bench/' + container(a.deployedAs)!.id)">Go to {{ a.deployedAs }}</button>
         </div>
       </li>
     </ul>

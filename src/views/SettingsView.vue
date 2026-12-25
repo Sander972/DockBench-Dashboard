@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import type { DeviceSession, SystemImage, TunnelRow } from '../types'
 import { checkSystem, loadDevices, loadRepos, loadSystem, loadTunnels, resetTunnel, revokeDevice, setClaudeConfig, setSessionLimits, setVscodeSettings, signOut, signOutEverywhere, store, systemUpdate, toast, unregisterTunnel } from '../store'
-import { prefs } from '../composables/usePrefs'
+import { prefs, toggleOpen } from '../composables/usePrefs'
 import { now } from '../composables/useNow'
 import { ago, contrastNote } from '../lib/format'
 import { canNotify, enableNotify } from '../lib/notify'
+import AppBox from '../components/AppBox.vue'
 import HoldButton from '../components/HoldButton.vue'
 import Led from '../components/Led.vue'
 
@@ -97,15 +99,34 @@ const holdOff = (which: Which, r: SystemImage) => !r.deployed || (which === 'col
 // after an error the call left without a status is the one that failed
 const codeCls = (n: number | null) => (n == null ? (store.sys.error ? 'code-bad' : 'code-wait') : n < 300 ? 'code-ok' : 'code-bad')
 const early = () => toast('Keep holding to confirm')
+
+/* ---------- what each closed box says ---------- */
+
+const n = (x: number, w: string) => `${x} ${w}${x === 1 ? '' : 's'}`
+const sums = computed(() => {
+  const up = images.value.filter(x => x[2].imageUpdate).length, err = images.value.some(x => x[2].checkError), tl = store.tunnels
+  return {
+    updates: store.sys.restarting ? { t: 'Restarting the dashboard', sev: 'warn' } : store.sys.error ? { t: 'Update failed', sev: 'bad' } : !store.system ? { t: 'Loading…' } : up ? { t: `${n(up, 'update')} ready to install`, sev: 'warn' } : err ? { t: 'The last check failed', sev: 'bad' } : { t: 'Up to date' },
+    tunnels: tl ? { t: `${tl.tunnels.length} of ${tl.limit} used`, sev: tl.tunnels.length >= tl.limit ? 'warn' : undefined } : store.tunnelsError ? { t: 'Could not read them', sev: 'bad' } : { t: 'Loading…' },
+    devices: store.devices ? `${store.devices.length} signed in, at most ${store.session?.maxDevices}` : 'Loading…',
+    vscode: store.session?.vscodeSettings ? n(store.session.vscodeSettings.split('\n').length, 'line') : 'Image default',
+    look: [{ system: 'System theme', light: 'Light theme', dark: 'Dark theme' }[prefs.theme], prefs.compact ? 'compact list' : ''].filter(Boolean).join(', '),
+    poll: `Every ${prefs.poll} s, notifications ${prefs.notify ? 'on' : 'off'}`,
+  } as { updates: Sum; tunnels: Sum; devices: string; vscode: string; look: string; poll: string }
+})
+type Sum = { t: string; sev?: string }
+
+// a link to one box (/settings#tunnels) opens it
+const route = useRoute()
+watch(() => route.hash, h => { const k = 's-' + h.slice(1); if (h && !prefs.open.includes(k)) toggleOpen(k) }, { immediate: true })
 </script>
 
 <template>
   <div class="page">
-    <div class="page-h"><h1>Settings</h1><p>Look and polling are saved in this browser only. Devices, the Claude config repo and the VS Code settings are saved on the dashboard server.</p></div>
-    <div class="set-cols">
-    <div class="plate">
-      <fieldset class="set"><legend id="updT">Updates</legend>
-        <p class="fine">The server pulls the dashboard, collector and bot images through Portainer every 30 minutes; a newer one shows here, ready to install. Dev container images update from each container on Bench.</p>
+    <div class="page-h"><h1>Settings</h1></div>
+    <div class="boxes">
+      <AppBox title="Updates" k="s-updates" :level="2" :sum="sums.updates.t" :sev="sums.updates.sev">
+        <p class="fine">The server pulls the dashboard, collector and bot images through Portainer every 30 minutes; a newer one shows here, ready to install. Dev container images update from each container's page, under Actions.</p>
         <p v-if="!store.system" class="fine">Loading…</p>
         <ul v-else class="pk-list">
           <li v-for="[which, label, r] in images" :key="which">
@@ -120,9 +141,58 @@ const early = () => toast('Keep holding to confirm')
           <div v-if="store.sys.error" class="callout bad"><h3><Led sev="bad" />Update failed</h3><p>{{ store.sys.error }}</p></div>
         </div>
         <p class="fine">Press and hold about a second to confirm. Installing pulls the image again first, so it also works before a check.</p>
-      </fieldset>
-    </div>
-    <div class="plate">
+      </AppBox>
+      <AppBox id="tunnels" title="VS Code tunnels" k="s-tunnels" :level="2" :sum="sums.tunnels.t" :sev="sums.tunnels.sev">
+        <p class="fine">Tunnels of the GitHub account you signed in with. GitHub allows {{ store.tunnels?.limit ?? 10 }}; a container that cannot get one keeps running, but VS Code cannot connect to it. Removing a container frees its tunnel.</p>
+        <p v-if="store.tunnelsError" class="fine bad-msg">Could not read the tunnels: {{ store.tunnelsError }}</p>
+        <ul v-if="store.tunnels?.tunnels.length" class="pk-list">
+          <li v-for="t in store.tunnels.tunnels" :key="t.cluster + '/' + t.id">
+            <span><Led :sev="t.online ? 'ok' : 'off'" /> {{ t.name }}<small>{{ tunnelLine(t) }}</small></span>
+            <HoldButton :data-hold="'tunnel-' + t.id" danger :disabled="busyTunnel === t.id" @confirm="freeTunnel(t)" @early="early">{{ busyTunnel === t.id ? 'Working…' : t.container?.running ? 'Hold to reset tunnel' : 'Hold to unregister' }}</HoldButton>
+          </li>
+        </ul>
+        <p v-else-if="store.tunnels" class="fine">No tunnel on this account.</p>
+        <p class="fine">Unregister frees a slot; a stopped container creates a new tunnel on its next start if a slot is free. For a running container, Reset tunnel signs its tunnel out, restarts it and frees the slot: it comes back asking for a new tunnel login, and takes a slot again once you log in.</p>
+        <div class="btns"><button type="button" class="btn" @click="loadTunnels">Refresh</button></div>
+      </AppBox>
+      <AppBox title="Devices" k="s-devices" :level="2" :sum="sums.devices">
+        <p class="fine">Every browser signed in right now. A device stays signed in while it keeps using the dashboard and is signed out after the idle days below, or 30 days after it signed in, or when a newer device pushes it past the cap.</p>
+        <ul v-if="store.devices?.length" class="pk-list">
+          <li v-for="d in store.devices" :key="d.id">
+            <span>{{ d.device }}<template v-if="d.current"> (this device)</template><small>{{ deviceLine(d) }}</small></span>
+            <button type="button" class="btn" @click="revokeDevice(d)">Sign out</button>
+          </li>
+        </ul>
+        <p v-else-if="store.devices" class="fine">No device is signed in, which cannot be: reload the page.</p>
+        <form class="field" @submit.prevent="saveLimits">
+          <label for="maxDev">Devices kept signed in (1 to 20, default 5)</label>
+          <input id="maxDev" v-model.number="maxDevices" class="inp num" type="number" min="1" max="20" step="1" inputmode="numeric">
+          <label for="idleDays">Days a device may stay unused (1 to 30, default 2)</label>
+          <input id="idleDays" v-model.number="idleDays" class="inp num" type="number" min="1" max="30" step="1" inputmode="numeric">
+          <div class="btns"><button type="submit" class="btn" :disabled="limitsSaving || limitsBad || limitsSame">{{ limitsSaving ? 'Saving…' : 'Save' }}</button></div>
+        </form>
+        <div class="btns"><button type="button" class="btn" @click="signOutEverywhere">Sign out everywhere</button></div>
+      </AppBox>
+      <AppBox id="config" title="Claude config repo" k="s-config" :level="2" :sum="store.session?.claudeConfigRepo || 'None'">
+        <p class="fine">The GitHub repo that holds your <code>~/.claude</code> (skills, agents, hooks, settings). Deploys with "Inject my Claude config" check it out over <code>~/.claude</code> on every start, through a read-only deploy key the dashboard adds to it. Containers already running keep the repo they were deployed with.</p>
+        <form class="field" @submit.prevent="saveCfg">
+          <label for="cfgRepo">Repository (owner/name), empty for none</label>
+          <input id="cfgRepo" v-model="cfgRepo" class="inp" list="cfgRepos" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="owner/claude-config" aria-describedby="cfgRepoMsg" :aria-invalid="cfgBad">
+          <datalist id="cfgRepos"><option v-for="r in store.repos ?? []" :key="r.fullName" :value="r.fullName" /></datalist>
+          <p id="cfgRepoMsg" class="fine" :class="{ 'bad-msg': cfgBad }">{{ cfgBad ? 'Use owner/name, not a URL.' : 'Needs admin rights on the repo. Keep it free of secrets: every container can read it.' }}</p>
+          <div class="btns"><button type="submit" class="btn" :disabled="cfgSaving || cfgBad || cfgRepo.trim() === (store.session?.claudeConfigRepo ?? '')">{{ cfgSaving ? 'Saving…' : 'Save' }}</button></div>
+        </form>
+      </AppBox>
+      <AppBox id="vscode" title="VS Code settings" k="s-vscode" :level="2" :sum="sums.vscode">
+        <p class="fine">A <code>settings.json</code> (theme, fonts, anything else) for your dev containers, shown in their "Remote [Tunnel]" settings tab. Deploys with "Apply my VS Code settings" write it once, on the first start. Containers already running keep theirs until you press Replace on their page. Empty uses the image's own <code>vscode/settings.json</code>.</p>
+        <form class="field" @submit.prevent="saveVs">
+          <label for="vsSettings">settings.json, comments allowed</label>
+          <textarea id="vsSettings" v-model="vsText" class="inp" rows="10" spellcheck="false" autocapitalize="none" :placeholder="'{\n  &quot;workbench.colorTheme&quot;: &quot;Default Dark Modern&quot;\n}'" aria-describedby="vsMsg" :aria-invalid="vsBad"></textarea>
+          <p id="vsMsg" class="fine" :class="{ 'bad-msg': vsBad }">{{ vsBad ? `At most ${VS_MAX} characters.` : 'A theme that is not built into VS Code also needs its extension in the image (vscode/extensions.txt).' }}</p>
+          <div class="btns"><button type="submit" class="btn" :disabled="vsSaving || vsBad || vsText.trim() === (store.session?.vscodeSettings ?? '')">{{ vsSaving ? 'Saving…' : 'Save' }}</button></div>
+        </form>
+      </AppBox>
+      <AppBox title="Appearance" k="s-look" :level="2" :sum="sums.look">
       <fieldset class="set"><legend>Theme</legend>
         <div class="seg">
           <label v-for="[v, l] in [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const" :key="v"><input v-model="prefs.theme" type="radio" name="theme" :value="v"><span>{{ l }}</span></label>
@@ -136,9 +206,11 @@ const early = () => toast('Keep holding to confirm')
         <p class="contrast">{{ contrastNote(prefs.accent) }}</p>
         <p class="fine">The accent marks controls and selection only. Status colors stay fixed so they always mean the same thing.</p>
       </fieldset>
-      <fieldset class="set"><legend>Bench</legend>
-        <label class="check"><input v-model="prefs.compact" type="checkbox"><span>Compact view</span><small>List only running containers, each with its CPU, RAM and disk percentage.</small></label>
+      <fieldset class="set"><legend>Container list</legend>
+        <label class="check"><input v-model="prefs.compact" type="checkbox"><span>Compact view</span><small>Hide stopped containers and keep one line for each, with CPU, RAM and disk as percentages.</small></label>
       </fieldset>
+      </AppBox>
+      <AppBox title="Refresh and alerts" k="s-poll" :level="2" :sum="sums.poll">
       <fieldset class="set"><legend>Poll every</legend>
         <div class="seg">
           <label v-for="v in [2, 5, 15] as const" :key="v"><input v-model="prefs.poll" type="radio" name="poll" :value="v"><span>{{ v }} s</span></label>
@@ -149,64 +221,8 @@ const early = () => toast('Keep holding to confirm')
         <label class="check"><input type="checkbox" :checked="prefs.notify" @change="switchNotify"><span>System notifications</span><small>While the dashboard is in the background: a container that turns bad, a finished CI run, the end of a deploy or update. It keeps polling in the background while this is on, for as long as the browser lets it run.</small></label>
         <p v-if="notifyDenied" class="fine">The browser blocks notifications for this site. Allow them in its site settings, then switch this on again.</p>
       </fieldset>
+      </AppBox>
     </div>
-    <div id="tunnels" class="plate">
-      <fieldset class="set"><legend>VS Code tunnels<template v-if="store.tunnels"> · {{ store.tunnels.tunnels.length }} / {{ store.tunnels.limit }}</template></legend>
-        <p class="fine">Tunnels of the GitHub account you signed in with. GitHub allows {{ store.tunnels?.limit ?? 10 }}; a container that cannot get one keeps running, but VS Code cannot connect to it. Removing a container frees its tunnel.</p>
-        <p v-if="store.tunnelsError" class="fine bad-msg">Could not read the tunnels: {{ store.tunnelsError }}</p>
-        <ul v-if="store.tunnels?.tunnels.length" class="pk-list">
-          <li v-for="t in store.tunnels.tunnels" :key="t.cluster + '/' + t.id">
-            <span><Led :sev="t.online ? 'ok' : 'off'" /> {{ t.name }}<small>{{ tunnelLine(t) }}</small></span>
-            <HoldButton :data-hold="'tunnel-' + t.id" class="sm" danger :disabled="busyTunnel === t.id" @confirm="freeTunnel(t)" @early="early">{{ busyTunnel === t.id ? 'Working…' : t.container?.running ? 'Hold to reset tunnel' : 'Hold to unregister' }}</HoldButton>
-          </li>
-        </ul>
-        <p v-else-if="store.tunnels" class="fine">No tunnel on this account.</p>
-        <p class="fine">Unregister frees a slot; a stopped container creates a new tunnel on its next start if a slot is free. For a running container, Reset tunnel signs its tunnel out, restarts it and frees the slot: it comes back asking for a new tunnel login, and takes a slot again once you log in.</p>
-        <div class="btns"><button type="button" class="btn sm" @click="loadTunnels">Refresh</button></div>
-      </fieldset>
-    </div>
-    <div class="plate">
-      <fieldset class="set"><legend>Devices</legend>
-        <p class="fine">Every browser signed in right now. A device stays signed in while it keeps using the dashboard and is signed out after the idle days below, or 30 days after it signed in, or when a newer device pushes it past the cap.</p>
-        <ul v-if="store.devices?.length" class="pk-list">
-          <li v-for="d in store.devices" :key="d.id">
-            <span>{{ d.device }}<template v-if="d.current"> (this device)</template><small>{{ deviceLine(d) }}</small></span>
-            <button type="button" class="btn sm" @click="revokeDevice(d)">Sign out</button>
-          </li>
-        </ul>
-        <p v-else-if="store.devices" class="fine">No device is signed in, which cannot be: reload the page.</p>
-        <form style="display:grid;gap:8px" @submit.prevent="saveLimits">
-          <label for="maxDev">Devices kept signed in (1 to 20, default 5)</label>
-          <input id="maxDev" v-model.number="maxDevices" class="inp num" type="number" min="1" max="20" step="1" inputmode="numeric">
-          <label for="idleDays">Days a device may stay unused (1 to 30, default 2)</label>
-          <input id="idleDays" v-model.number="idleDays" class="inp num" type="number" min="1" max="30" step="1" inputmode="numeric">
-          <div class="btns"><button type="submit" class="btn" :disabled="limitsSaving || limitsBad || limitsSame">{{ limitsSaving ? 'Saving…' : 'Save' }}</button></div>
-        </form>
-        <div class="btns"><button type="button" class="btn" @click="signOutEverywhere">Sign out everywhere</button></div>
-      </fieldset>
-    </div>
-    <div class="plate">
-      <fieldset class="set"><legend>Claude config repo</legend>
-        <p class="fine">The GitHub repo that holds your <code>~/.claude</code> (skills, agents, hooks, settings). Deploys with "Inject my Claude config" check it out over <code>~/.claude</code> on every start, through a read-only deploy key the dashboard adds to it. Containers already running keep the repo they were deployed with.</p>
-        <form style="display:grid;gap:8px" @submit.prevent="saveCfg">
-          <label for="cfgRepo">Repository (owner/name), empty for none</label>
-          <input id="cfgRepo" v-model="cfgRepo" class="inp" list="cfgRepos" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="owner/claude-config" aria-describedby="cfgRepoMsg" :aria-invalid="cfgBad">
-          <datalist id="cfgRepos"><option v-for="r in store.repos ?? []" :key="r.fullName" :value="r.fullName" /></datalist>
-          <p id="cfgRepoMsg" class="fine" :class="{ 'bad-msg': cfgBad }">{{ cfgBad ? 'Use owner/name, not a URL.' : 'Needs admin rights on the repo. Keep it free of secrets: every container can read it.' }}</p>
-          <div class="btns"><button type="submit" class="btn" :disabled="cfgSaving || cfgBad || cfgRepo.trim() === (store.session?.claudeConfigRepo ?? '')">{{ cfgSaving ? 'Saving…' : 'Save' }}</button></div>
-        </form>
-      </fieldset>
-      <fieldset class="set"><legend>VS Code settings</legend>
-        <p class="fine">A <code>settings.json</code> (theme, fonts, anything else) for your dev containers, shown in their "Remote [Tunnel]" settings tab. Deploys with "Apply my VS Code settings" write it once, on the first start. Containers already running keep theirs until you press Replace on their page. Empty uses the image's own <code>vscode/settings.json</code>.</p>
-        <form style="display:grid;gap:8px" @submit.prevent="saveVs">
-          <label for="vsSettings">settings.json, comments allowed</label>
-          <textarea id="vsSettings" v-model="vsText" class="inp" rows="10" spellcheck="false" autocapitalize="none" :placeholder="'{\n  &quot;workbench.colorTheme&quot;: &quot;Default Dark Modern&quot;\n}'" aria-describedby="vsMsg" :aria-invalid="vsBad"></textarea>
-          <p id="vsMsg" class="fine" :class="{ 'bad-msg': vsBad }">{{ vsBad ? `At most ${VS_MAX} characters.` : 'A theme that is not built into VS Code also needs its extension in the image (vscode/extensions.txt).' }}</p>
-          <div class="btns"><button type="submit" class="btn" :disabled="vsSaving || vsBad || vsText.trim() === (store.session?.vscodeSettings ?? '')">{{ vsSaving ? 'Saving…' : 'Save' }}</button></div>
-        </form>
-      </fieldset>
-    </div>
-    <div class="plate"><div class="set"><span class="set-t">Signed in as {{ store.session?.user }}</span><div class="btns"><button type="button" class="btn" @click="signOut">Sign out</button></div></div></div>
-    </div>
+    <button type="button" class="btn full" @click="signOut">Sign out {{ store.session?.user }}</button>
   </div>
 </template>

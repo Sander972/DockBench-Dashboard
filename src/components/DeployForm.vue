@@ -14,8 +14,8 @@ loadTunnels()
 
 <template>
   <div class="dcol">
-    <section class="plate dsec" aria-labelledby="d2">
-      <div class="sec-h"><h2 class="lbl" id="d2">2 · Settings</h2><span v-if="store.draft.repo" class="src-note">{{ store.draft.repo.fullName }}</span></div>
+    <section class="box pad" aria-labelledby="d2">
+      <div class="sec-h"><h2 id="d2">2. Settings</h2><span v-if="store.draft.repo" class="src-note">{{ store.draft.repo.fullName }}</span></div>
       <template v-if="store.draft.repo">
         <div class="field">
           <label for="dProj">Project name</label>
@@ -35,13 +35,13 @@ loadTunnels()
         <fieldset class="field cc"><legend>Claude Code</legend>
           <label class="check"><input v-model="store.draft.installClaude" type="checkbox"><span>Install Claude Code</span><small>Installed on the first start and updated to the latest release on every restart, with its VS Code extension.</small></label>
           <label class="check"><input v-model="store.draft.injectClaudeConfig" type="checkbox" :disabled="!cfgRepo"><span>Inject my Claude config</span>
-            <small v-if="cfgRepo">Checks out <a :href="'https://github.com/' + cfgRepo" target="_blank" rel="noopener">{{ cfgRepo }}</a> over <code>~/.claude</code> on every start, with a read-only deploy key. <RouterLink to="/settings">Change in Settings</RouterLink></small>
-            <small v-else>Set your <code>~/.claude</code> repo in <RouterLink to="/settings">Settings</RouterLink> first.</small>
+            <small v-if="cfgRepo">Checks out <a :href="'https://github.com/' + cfgRepo" target="_blank" rel="noopener">{{ cfgRepo }}</a> over <code>~/.claude</code> on every start, with a read-only deploy key. <RouterLink to="/settings#config">Change in Settings</RouterLink></small>
+            <small v-else>Set your <code>~/.claude</code> repo in <RouterLink to="/settings#config">Settings</RouterLink> first.</small>
           </label>
         </fieldset>
         <fieldset class="field cc"><legend>VS Code</legend>
           <label class="check"><input v-model="store.draft.vscodeConfig" type="checkbox"><span>Apply my VS Code settings</span>
-            <small>Written once, on the first start, as the container's Machine settings. {{ vsSettings ? 'Uses your settings from' : 'Nothing is set in Settings, so the image default is used.' }} <RouterLink to="/settings">{{ vsSettings ? 'Settings' : 'Set them' }}</RouterLink></small>
+            <small>Written once, on the first start, as the container's Machine settings. {{ vsSettings ? 'Uses your settings from' : 'Nothing is set in Settings, so the image default is used.' }} <RouterLink to="/settings#vscode">{{ vsSettings ? 'Settings' : 'Set them' }}</RouterLink></small>
           </label>
         </fieldset>
         <details>
@@ -53,10 +53,13 @@ loadTunnels()
       </template>
       <p v-else class="fine">Pick a repository first.</p>
     </section>
-    <section class="plate dsec" aria-labelledby="d3">
-      <div class="sec-h"><h2 class="lbl" id="d3">3 · Review</h2><span class="src-note">Portainer stack</span></div>
-      <pre class="term" tabindex="0" aria-label="Stack variables">{{ stackVars(store.draft, cfgRepo, vsSettings) }}</pre>
-      <p class="fine">The server pulls the image, then creates the stack with <code>POST /api/stacks/create/standalone/string</code>. It runs the same way as your other stacks.</p>
+    <section class="box pad" aria-labelledby="d3">
+      <div class="sec-h"><h2 id="d3">3. Review</h2></div>
+      <details>
+        <summary>Stack variables</summary>
+        <pre class="term" tabindex="0" aria-label="Stack variables">{{ stackVars(store.draft, cfgRepo, vsSettings) }}</pre>
+        <p class="fine">The server pulls the image, then creates the stack in Portainer with <code>POST /api/stacks/create/standalone/string</code>. It runs the same way as your other stacks.</p>
+      </details>
       <p v-if="store.tunnels && !tunnelNote" class="fine num">{{ store.tunnels.tunnels.length }} / {{ store.tunnels.limit }} VS Code tunnels used</p>
       <div v-if="tunnelNote" class="callout" :class="tunnelNote.sev"><p><Led :sev="tunnelNote.sev" /> {{ tunnelNote.text }} <RouterLink to="/settings#tunnels">VS Code tunnels</RouterLink></p></div>
       <button id="deployBtn" type="button" class="btn pri full" :disabled="Object.keys(e).length > 0" @click="deploy">Deploy dockbench-{{ store.draft.project || '…' }}</button>

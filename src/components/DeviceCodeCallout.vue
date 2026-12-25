@@ -25,11 +25,8 @@ async function copy() {
 <template>
   <div class="callout warn">
     <h3><Led sev="warn" blink />{{ kind === 'gh' ? 'GitHub CLI is waiting for you' : 'Approve the VS Code tunnel' }}</h3>
-    <p>{{ kind === 'gh' ? 'First start without a GITHUB_TOKEN blocks on gh auth login. Clone, mise install and /status all wait for this.' : 'The tunnel has no id yet. Approve it with the GitHub account that should own it; only that account can open the links.' }}</p>
-    <ol class="steps">
-      <li>Open <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a></li>
-      <li>Enter this code from the container log</li>
-    </ol>
-    <div class="devcode"><span ref="el" class="code">{{ code }}</span><button type="button" class="btn" @click="copy"><AppIcon name="copy" /> Copy</button></div>
+    <p>Enter this code on GitHub. {{ kind === 'gh' ? 'First start without a GITHUB_TOKEN blocks on gh auth login. Clone, mise install and /status all wait for this.' : 'The tunnel has no id yet. Approve it with the GitHub account that should own it; only that account can open the links.' }}</p>
+    <div class="devcode"><span ref="el" class="code">{{ code }}</span><button type="button" class="ibtn" aria-label="Copy the code" @click="copy"><AppIcon name="copy" /></button></div>
+    <a class="btn pri" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer" @click="copy">Copy and open GitHub <AppIcon name="ext" /></a>
   </div>
 </template>

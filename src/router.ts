@@ -12,6 +12,7 @@ const views = {
   activity: () => import('./views/ActivityView.vue'),
   telegram: () => import('./views/TelegramView.vue'),
   settings: () => import('./views/SettingsView.vue'),
+  more: () => import('./views/MoreView.vue'),
 }
 afterPaint(() => Object.values(views).forEach(v => v()), true)
 
@@ -23,17 +24,19 @@ export const router = createRouter({
     { path: '/', redirect: '/bench' },
     { path: '/sign-in', name: 'sign-in', component: SignInView, meta: { title: 'Sign in' } },
     // one record for list and detail, so the same BenchView instance stays mounted and the list keeps its scroll
-    { path: '/bench/:id?', name: 'bench', component: BenchView, meta: { title: 'Bench' } },
+    { path: '/bench/:id?', name: 'bench', component: BenchView, meta: { title: 'Containers' } },
     { path: '/usage', name: 'usage', component: views.usage, meta: { title: 'Usage' } },
-    { path: '/actions', name: 'actions', component: views.actions, meta: { title: 'Actions' } },
+    { path: '/actions', name: 'actions', component: views.actions, meta: { title: 'CI' } },
     { path: '/deploy', name: 'deploy', component: views.deploy, meta: { title: 'Deploy' } },
     { path: '/activity', name: 'activity', component: views.activity, meta: { title: 'Activity' } },
     { path: '/telegram', name: 'telegram', component: views.telegram, meta: { title: 'Telegram' } },
     { path: '/settings', name: 'settings', component: views.settings, meta: { title: 'Settings' } },
+    { path: '/more', name: 'more', component: views.more, meta: { title: 'More' } },
     { path: '/:rest(.*)*', redirect: '/bench' },
   ],
   scrollBehavior(to, from, saved) {
     if (saved) return saved
+    if (to.hash) return { el: to.hash, top: 60 }
     // picking a row on wide screens keeps the page where it is
     if (to.name === 'bench' && from.name === 'bench' && !narrow()) return false
     return { top: 0 }

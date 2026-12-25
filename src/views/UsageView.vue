@@ -5,6 +5,7 @@ import { now } from '../composables/useNow'
 import { clock, dur, gib, toGiB } from '../lib/format'
 import { byName, containerSeries, HOST, hostSeries, span, summarize, WINDOW_LABEL, type Pt } from '../lib/usage'
 import type { UsageWindow } from '../types'
+import AppBox from '../components/AppBox.vue'
 import Led from '../components/Led.vue'
 import StackedArea, { type Series } from '../components/StackedArea.vue'
 import UsageTable, { type UsageRow } from '../components/UsageTable.vue'
@@ -90,6 +91,7 @@ const hostRead = computed(() => {
   const h = store.host
   return h?.collector ? `now ${pct(h.cpuPct)} · ${cores(h.cpuPct)} · steal ${pct(h.stealPct)} · load ${h.load1.toFixed(2)} · pressure ${pct(h.psiCpuSome10)}` : ''
 })
+const hostSum = computed(() => (store.host?.collector ? `CPU ${pct(store.host.cpuPct)}, RAM ${ram(store.host.memUsed)}` : 'Collector unreachable'))
 const memRead = computed(() => (mHover.value ? `${clock(mHover.value.t)} · ${ram(mHover.value.values.mem ?? 0)}` : store.host?.collector ? `now ${ram(store.host.memUsed)} of ${ram(store.host.memTotal)}` : ''))
 // the breakdown readout lists the biggest four at the hovered time
 function top(x: Hover, f: (v: number) => string) {
@@ -102,7 +104,7 @@ const rRead = computed(() => top(rHover.value, ram))
 
 <template>
   <div class="page usage">
-    <div class="page-h"><h1>Usage</h1><p>Who used the host's CPU and RAM, per container and per process, sampled every 2 s by the collector and kept for a day. CPU is a share of the whole host.</p></div>
+    <div class="page-h"><h1>Usage</h1><p>CPU and RAM of the host, per container and per process, kept for a day.</p></div>
     <div class="u-head">
       <div class="seg" role="radiogroup" aria-label="Window">
         <label v-for="w in WINDOWS" :key="w"><input type="radio" name="usage-window" :value="w" :checked="store.usage.window === w" @change="setUsageWindow(w)"><span>{{ w }}</span></label>
@@ -113,42 +115,39 @@ const rRead = computed(() => top(rHover.value, ram))
     <div v-if="store.usage.error" class="callout bad" role="alert"><h3><Led sev="bad" />Collector unreachable</h3><p>The dashboard could not read the collector ({{ store.usage.error }}). The graphs come back once it answers; the rest of the dashboard keeps working.</p></div>
 
     <template v-if="d">
-      <section class="plate u-sec u-host" aria-label="Host">
-        <h2>Host</h2>
+      <AppBox class="u-sec" title="Host" k="u-host" :level="2" :sum="hostSum">
         <div class="u-charts">
           <div class="u-ch">
-            <div class="u-ch-top"><span class="lbl">CPU</span><span class="u-key"><span class="sw" style="background:var(--u-cpu)" />busy <span class="sw" style="background:var(--u-steal)" />steal</span><span class="fine num">{{ hostRead }}</span></div>
+            <div class="u-ch-top"><span class="u-l">CPU</span><span class="u-key"><span class="dot" style="background:var(--u-cpu)" />busy <span class="dot" style="background:var(--u-steal)" />steal</span><span class="fine num">{{ hostRead }}</span></div>
             <StackedArea :series="hostCpu" :from="sp.from" :to="sp.to" :max="100" :step="d.stepMs" label="Host CPU over the window" @hover="x => (hHover = x)" />
           </div>
           <div class="u-ch">
-            <div class="u-ch-top"><span class="lbl">RAM</span><span class="fine num">{{ memRead }}</span></div>
+            <div class="u-ch-top"><span class="u-l">RAM</span><span class="fine num">{{ memRead }}</span></div>
             <StackedArea :series="hostMem" :from="sp.from" :to="sp.to" :max="memMax" :step="d.stepMs" label="Host memory over the window" @hover="x => (mHover = x)" />
           </div>
         </div>
-      </section>
+      </AppBox>
 
-      <section class="plate u-sec" aria-label="Per container">
-        <h2>Per container</h2>
+      <AppBox class="u-sec" title="Per container" k="u-cont" :level="2" sum="CPU and RAM over time">
         <div class="u-legend" role="group" aria-label="Series">
-          <button v-for="l in legend" :key="l.key" type="button" :aria-pressed="!hidden.has(l.key)" @click="toggle(l.key)"><span class="sw" :style="{ background: l.color }" />{{ l.label }}</button>
+          <button v-for="l in legend" :key="l.key" type="button" :aria-pressed="!hidden.has(l.key)" @click="toggle(l.key)"><span class="dot" :style="{ background: l.color }" />{{ l.label }}</button>
         </div>
         <div class="u-charts">
           <div class="u-ch">
-            <div class="u-ch-top"><span class="lbl">CPU</span><span class="fine num u-read"><template v-if="cHover">{{ clock(cHover.t) }}<span v-for="r in cRead" :key="r.key"><span class="sw" :style="{ background: r.color }" />{{ r.label }} {{ r.text }}</span></template><template v-else>stacked share of the host</template></span></div>
+            <div class="u-ch-top"><span class="u-l">CPU</span><span class="fine num u-read"><template v-if="cHover">{{ clock(cHover.t) }}<span v-for="r in cRead" :key="r.key"><span class="dot" :style="{ background: r.color }" />{{ r.label }} {{ r.text }}</span></template><template v-else>stacked share of the host</template></span></div>
             <StackedArea :series="cpuStack" :from="sp.from" :to="sp.to" :max="100" :step="d.stepMs" label="CPU per container over the window" @hover="x => (cHover = x)" />
           </div>
           <div class="u-ch">
-            <div class="u-ch-top"><span class="lbl">RAM</span><span class="fine num u-read"><template v-if="rHover">{{ clock(rHover.t) }}<span v-for="r in rRead" :key="r.key"><span class="sw" :style="{ background: r.color }" />{{ r.label }} {{ r.text }}</span></template><template v-else>stacked, of {{ ram(memMax) }}</template></span></div>
+            <div class="u-ch-top"><span class="u-l">RAM</span><span class="fine num u-read"><template v-if="rHover">{{ clock(rHover.t) }}<span v-for="r in rRead" :key="r.key"><span class="dot" :style="{ background: r.color }" />{{ r.label }} {{ r.text }}</span></template><template v-else>stacked, of {{ ram(memMax) }}</template></span></div>
             <StackedArea :series="memStack" :from="sp.from" :to="sp.to" :max="memMax" :step="d.stepMs" label="Memory per container over the window" @hover="x => (rHover = x)" />
           </div>
         </div>
-      </section>
+      </AppBox>
 
-      <section class="plate u-sec" aria-label="Table">
-        <h2>By average CPU</h2>
-        <p class="fine">Open a row for its processes by name: the top 3 by CPU and the top 3 by memory of every 10 s, summed over the container's processes of that name.</p>
+      <AppBox class="u-sec" title="Ranking" k="u-table" :level="2" :sum="rows[0] ? `${rows[0].label} used the most CPU` : ''">
+        <p class="fine">CPU is a share of the whole host. Open a row for its processes by name: the top 3 by CPU and the top 3 by memory of every 10 s, summed over the container's processes of that name.</p>
         <UsageTable :rows="rows" :u="d" :from="sp.from" :to="sp.to" />
-      </section>
+      </AppBox>
     </template>
   </div>
 </template>

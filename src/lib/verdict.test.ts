@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DevContainer, DevContainerStatus } from '../types'
-import { compare, needsAttention, verdict } from './verdict'
+import { compare, groupOf, needsAttention, verdict } from './verdict'
 
 const G = 1024 ** 3
 const st = (o: Partial<DevContainerStatus> = {}): DevContainerStatus => ({
@@ -62,6 +62,22 @@ describe('verdict, handoff 6.1', () => {
     expect(w({ status: st({ tunnel: 'down' }), cpuPct: 95 })).toBe('bad Tunnel down')
     expect(w({ status: st({ tunnel: 'unknown' }), memUsed: 4 * G })).toBe('warn Tunnel unknown')
     expect(w({ cpuPct: 95, memUsed: 4 * G })).toBe('warn CPU hot')
+  })
+
+  it('groups the list', () => {
+    expect(groupOf(c())).toBe('run')
+    expect(groupOf(c({ statusError: 'dead' }))).toBe('need')
+    expect(groupOf(c({ state: 'exited' }), 'run')).toBe('stop')
+    expect(groupOf(c({ state: 'paused' }))).toBe('stop')
+    // an action keeps the row in its box
+    expect(groupOf(c({ pending: 'stop' }), 'need')).toBe('need')
+    expect(groupOf(c({ pending: 'start', state: 'exited' }), 'stop')).toBe('stop')
+    expect(groupOf(c({ pending: 'start', state: 'exited' }))).toBe('run')
+    // CPU and RAM: in at 90%, out below 80%
+    expect(groupOf(c({ cpuPct: 85 }), 'run')).toBe('run')
+    expect(groupOf(c({ cpuPct: 92 }), 'run')).toBe('need')
+    expect(groupOf(c({ cpuPct: 85 }), 'need')).toBe('need')
+    expect(groupOf(c({ cpuPct: 79 }), 'need')).toBe('run')
   })
 
   it('needsAttention and attention sort', () => {

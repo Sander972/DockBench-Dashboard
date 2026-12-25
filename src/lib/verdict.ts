@@ -34,6 +34,15 @@ export function verdict(c: DevContainer): Verdict {
 
 export const needsAttention = (c: DevContainer) => !c.pending && ['warn', 'bad'].includes(verdict(c).sev)
 
+// The three boxes of the list. `prev` is the box the container sits in now: one under an action stays where it is until the action ends, and one that asked for attention because of CPU or RAM leaves only below 80%, so a row does not jump back and forth around the 90% line.
+export type Group = 'need' | 'run' | 'stop'
+export function groupOf(c: DevContainer, prev?: Group): Group {
+  if (c.pending && prev) return prev
+  if (needsAttention(c)) return 'need'
+  if (verdict(c).sev === 'off') return 'stop'
+  return prev === 'need' && (cpuPct(c) >= 80 || memPct(c) >= 80) ? 'need' : 'run'
+}
+
 export const rank: Record<Sev, number> = { bad: 0, warn: 1, ok: 2, off: 3 }
 
 export type SortKey = 'attention' | 'cpu' | 'mem' | 'disk' | 'name'

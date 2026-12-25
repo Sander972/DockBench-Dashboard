@@ -112,11 +112,11 @@ export const updatesCount = computed(() => [store.system?.dashboard?.imageUpdate
 
 export const hostUse = computed(() => (store.host ? hostPcts(store.host) : null))
 
-// Bench list: compact shows running only; search matches name, repo and branch
+// Container list: compact shows what runs or needs attention; search matches name, repo and branch
 export function visibleContainers(q: string, sort: SortKey) {
   q = q.trim().toLowerCase()
   return store.containers
-    .filter(c => (!prefs.compact || c.state === 'running') && (!q || [c.name, c.repo, c.status?.repo, c.status?.branch].some(v => v && v.toLowerCase().includes(q))))
+    .filter(c => (!prefs.compact || c.state === 'running' || needsAttention(c)) && (!q || [c.name, c.repo, c.status?.repo, c.status?.branch].some(v => v && v.toLowerCase().includes(q))))
     .sort(compare[sort])
 }
 

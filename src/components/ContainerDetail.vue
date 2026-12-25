@@ -8,7 +8,9 @@ import { ago, DISK_BUDGET, dur, gib, ms, repoLabel, repoUrl, since, toGiB, useCl
 import { cpuPct, diskBytes, diskPct, memPct, verdict } from '../lib/verdict'
 import { diffRows } from '../lib/diff'
 import { byName, containerSeries, span } from '../lib/usage'
+import AppBox from './AppBox.vue'
 import AppIcon from './AppIcon.vue'
+import AppSheet from './AppSheet.vue'
 import CiRuns from './CiRuns.vue'
 import ClaudeLoginCallout from './ClaudeLoginCallout.vue'
 import DeviceCodeCallout from './DeviceCodeCallout.vue'
@@ -16,7 +18,7 @@ import ExecPanel from './ExecPanel.vue'
 import HoldButton from './HoldButton.vue'
 import Led from './Led.vue'
 import TrendChart from './TrendChart.vue'
-import { actionsUrl, REPO_SEV, REPO_WORD, type Sev } from '../lib/actions'
+import { REPO_SEV, REPO_WORD, type Sev } from '../lib/actions'
 
 const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ back: [] }>()
@@ -33,9 +35,21 @@ const run = computed(() => c.value?.state === 'running')
 const fresh = computed(() => run.value && !!st.value && !c.value!.statusError)
 const exec = computed(() => store.execs[props.id])
 const busy = computed(() => !!c.value?.pending || store.dockerDown || !!exec.value?.running)
-// a section collapsed from its header stays collapsed on every container's page, remembered in prefs
-const open = (k: string) => !prefs.folded.includes(k)
-const fold = (k: string) => { prefs.folded = open(k) ? [...prefs.folded, k] : prefs.folded.filter(x => x !== k) }
+// every section is a closed box whose header carries its key figure, so the page reads at a glance; the ones left open are remembered in prefs, for every container
+const SECTIONS = ['d-git', 'd-ci', 'd-claude', 'd-res', 'd-box', 'd-vs']
+const allOpen = computed(() => SECTIONS.every(k => prefs.open.includes(k)))
+const openAll = () => { const on = allOpen.value; prefs.open = [...prefs.open.filter(k => !SECTIONS.includes(k)), ...(on ? [] : SECTIONS)] }
+
+// the sheets behind the two buttons at the bottom (phone) or beside the name (wide): other ways to open the container, and what can be done to it
+const sheet = ref<'open' | 'act' | null>(null)
+const sheetEl = ref<InstanceType<typeof AppSheet>>()
+function act(a: 'stop' | 'restart' | 'update' | 'tunnel') {
+  sheetEl.value?.close()
+  if (a === 'tunnel') resetTunnel(props.id)
+  else containerAction(props.id, a)
+}
+const updateWord = computed(() => (c.value?.pending === 'update' ? 'Updating…' : c.value?.imageUpdate ? 'Hold to install the image update' : 'Hold to pull the image and recreate'))
+
 // the trend reads the collector's history, loaded while this detail is mounted; by name, so a recreated container keeps its line
 onBeforeUnmount(watchUsage())
 const hist = computed(() => {
@@ -46,7 +60,6 @@ const hist = computed(() => {
 })
 const ncpu = computed(() => store.host?.ncpu ?? 1)
 const sh = computed(() => props.id.slice(0, 12))
-const hint = 'Press and hold about a second to confirm.'
 
 const imageNote = computed(() => {
   const k = c.value!
@@ -64,6 +77,7 @@ const lost = computed(() => {
 })
 // Remove asks for the container name typed out; BenchView keys this component by id, so another container starts with an empty field
 const rmName = ref('')
+const dangerOpen = ref(false)
 const checking = ref(false)
 async function check() {
   checking.value = true
@@ -121,16 +135,15 @@ async function refresh() {
   refreshing.value = true
   try { await refreshLogs(props.id) } finally { refreshing.value = false }
 }
-// the log is a closed row: reading it again when it opens, then every 3 s while Auto-refresh is on; a failed read turns the switch off, so its error toasts once
+// the log is a closed box: reading it again when it opens, then every 3 s while Auto-refresh is on; a failed read turns the switch off, so its error toasts once
 const logEl = ref<HTMLElement>()
 const logOpen = ref(false)
 const autoLog = ref(false)
-function onLogToggle(e: Event) {
-  logOpen.value = (e.currentTarget as HTMLDetailsElement).open
-  if (!logOpen.value) return
+watch(logOpen, on => {
+  if (!on) return
   nextTick(() => { if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight })
   loadLogs(props.id)
-}
+})
 let logT: ReturnType<typeof setInterval> | undefined
 let logBusy = false
 watch(() => logOpen.value && autoLog.value, on => {
@@ -147,6 +160,11 @@ let stick = true
 watch(lines, () => { const el = logEl.value; if (el) stick = el.scrollHeight - el.scrollTop - el.clientHeight < 8 }, { flush: 'pre' })
 watch(lines, () => { if (stick && logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight }, { flush: 'post' })
 
+const vit = computed(() => {
+  const k = c.value!
+  return [...(run.value ? [{ l: 'CPU', p: cpuPct(k) }, { l: 'RAM', p: memPct(k) }] : []), { l: 'Disk', p: diskPct(k) }]
+})
+
 // configuration: the boxes start from what the container runs with and reset when that changes (a poll brings a new object each time, so compare values)
 const cfg = reactive({ installClaude: true, injectClaudeConfig: false, vscodeConfig: true })
 watch(() => JSON.stringify(c.value?.config ?? null), () => { if (c.value) Object.assign(cfg, c.value.config) }, { immediate: true })
@@ -162,7 +180,7 @@ const vsGlobal = computed(() => !!store.session?.vscodeSettings)
 const cd = computed(() => store.claudeDiff[props.id])
 const cdRows = computed(() => diffRows(cd.value?.data?.diff ?? ''))
 const cdFiles = computed(() => cdRows.value.filter(r => r.kind === 'file').length)
-// one-line summaries of the Claude config (in the Claude header) and of the closed VS Code settings row
+// one-line summaries of the Claude config and of the VS Code settings
 const cdSum = computed(() => {
   if (!run.value) return 'Container stopped'
   if (cd.value?.data) return cdFiles.value ? `${cdFiles.value} file${cdFiles.value > 1 ? 's' : ''} changed since ${cd.value.data.commit}` : `Same as ${cd.value.data.commit}`
@@ -185,9 +203,9 @@ const sums = computed((): Record<string, Sum> => {
       : !s.claude_logged_in ? { t: 'Not signed in', sev: 'warn', src: '/status' }
       : signedIn.value && left.value != null && left.value < SOON ? { t: left.value > 0 ? 'Sign-in expires in ' + dur(left.value) : 'Sign-in expired', sev: left.value > 0 ? 'warn' : 'bad', src: 'claude auth status' }
       : sync.value?.warnings.length ? { t: 'Plugin sync warnings', sev: 'warn', src: '/status' }
-      : { t: 'Signed in' + (s.claude_version ? ' · ' + s.claude_version : ''), src: '/status' },
+      : { t: ['Signed in', s.claude_version, k.config.injectClaudeConfig && cdFiles.value ? `${cdFiles.value} config file${cdFiles.value > 1 ? 's' : ''} changed` : ''].filter(Boolean).join(' · '), src: '/status' },
     c: { t: k.imageUpdate ? 'Image update available' : k.imageUpdate === false ? 'Image up to date' : k.image.includes('@') ? 'Image pinned' : 'Image not checked', sev: k.imageUpdate ? 'warn' : undefined, src: 'Docker API · /status' },
-    vs: vsChanged.value ? { t: 'Option not applied', sev: 'warn', src: 'stack variable' } : { t: 'Machine settings · ' + vsSum.value, src: 'Machine settings in the container' },
+    vs: vsChanged.value ? { t: 'Option not applied', sev: 'warn', src: 'stack variable' } : { t: vsSum.value === 'None' ? 'No machine settings' : /lines$/.test(vsSum.value) ? 'Machine settings, ' + vsSum.value : vsSum.value, src: 'Machine settings in the container' },
     g: { t: s ? [s.branch === 'HEAD' ? 'detached' : s.branch ?? 'not a git repo', changes.value, s.ahead ? `${s.ahead} ahead` : '', s.behind ? `${s.behind} behind` : ''].filter(Boolean).join(' · ') : '', sev: s?.behind ? 'warn' : undefined, src: fresh.value ? '/status · just now' : 'last answer from /status' },
     ci: { t: a ? REPO_WORD[a.state][0].toUpperCase() + REPO_WORD[a.state].slice(1) : '', sev: a && (a.state === 'running' || a.state === 'failure') ? REPO_SEV[a.state] : undefined, src: a?.repo ?? '' },
   }
@@ -215,14 +233,14 @@ onUpdated(() => {
 
 <template>
   <div ref="root" class="d-wrap">
-    <button type="button" class="ibtn back" @click="emit('back')"><AppIcon name="back" /><span>All containers</span></button>
-    <div v-if="!c || !v" class="placeholder plate">{{ store.loading ? 'Loading…' : 'This container is gone. It may have been removed.' }}</div>
+    <button type="button" class="ibtn back" @click="emit('back')"><AppIcon name="back" /><span>Containers</span></button>
+    <div v-if="!c || !v" class="placeholder box">{{ store.loading ? 'Loading…' : 'This container is gone. It may have been removed.' }}</div>
     <template v-else>
       <div class="d-top">
         <div class="d-head">
-          <Led :sev="v.sev" :blink="v.blink" />
-          <h2 tabindex="-1"><span class="pre">dockbench-</span>{{ c.name.replace(/^dockbench-/, '') }}</h2>
+          <h2 tabindex="-1" :title="c.name">{{ c.name.replace(/^dockbench-/, '') }}</h2>
           <div class="d-sub">
+            <Led :sev="v.sev" :blink="v.blink" />
             <span class="state" :class="'s-' + v.sev">{{ v.word }}</span>
             <span v-if="!c.startedAt">never started</span>
             <span v-else-if="run">up {{ since(c.startedAt, now) }}</span>
@@ -230,15 +248,18 @@ onUpdated(() => {
             <span v-else><span class="num">{{ c.restartCount }}</span> restarts</span>
           </div>
         </div>
-        <div class="open btns">
-          <a class="btn sm pri" :href="web" target="_blank" rel="noopener noreferrer" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1">Open in vscode.dev <AppIcon name="ext" /></a>
-          <a class="btn sm" :href="desk" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1">VS Code desktop <AppIcon name="ext" /></a>
-          <a v-if="wsf" class="btn sm" :href="wsDesk" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1" :title="wsf">Workspace in desktop <AppIcon name="ext" /></a>
+        <div class="d-bar">
+          <button v-if="!run && c.state !== 'restarting'" type="button" class="btn pri" :aria-disabled="busy || undefined" @click="busy || containerAction(c.id, 'start')">{{ c.pending === 'start' ? 'Starting…' : 'Start' }}</button>
+          <div v-else class="split">
+            <a class="btn pri" :href="web" target="_blank" rel="noopener noreferrer" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1" :title="openReason">Open vscode.dev <AppIcon name="ext" /></a>
+            <button type="button" class="btn pri" aria-label="Other ways to open" aria-haspopup="dialog" @click="sheet = 'open'"><AppIcon name="down" /></button>
+          </div>
+          <button type="button" class="btn" aria-haspopup="dialog" @click="sheet = 'act'">Actions</button>
         </div>
-        <p class="fine d-note">{{ openReason }}</p>
       </div>
+      <p v-if="run && !canOpen" class="fine">{{ openReason }}</p>
 
-      <div v-if="store.dockerDown" class="callout bad"><h3><Led sev="bad" />Docker unreachable</h3><p><template v-if="store.lastGoodAt">Values below are from {{ ago(store.lastGoodAt, now) }}. </template>Actions are paused.</p></div>
+      <div v-if="store.dockerDown" class="callout bad d-down"><h3><Led sev="bad" />Docker unreachable</h3><p><template v-if="store.lastGoodAt">Values below are from {{ ago(store.lastGoodAt, now) }}. </template>Actions are paused.</p></div>
       <DeviceCodeCallout v-if="showCode" :code="c.deviceCode!.code" :kind="c.deviceCode!.kind" />
       <div v-else-if="c.statusError === 'starting'" class="callout warn"><h3><Led sev="warn" blink />Starting</h3><p>/status answers after clone, mise install and .devcontainer/setup.sh finish. On a first start this can take minutes. Follow along in the log.</p></div>
       <div v-if="c.statusError === 'dead'" class="callout bad"><h3><Led sev="bad" />Status server stopped answering</h3><p>Silent since {{ c.statusFetchedAt ? ago(c.statusFetchedAt, now) : 'the last poll' }}. The container is still up because the tunnel is PID 1, but nothing restarts the status server. Restart the container to bring it back. Git details below are from the last answer.</p></div>
@@ -250,181 +271,160 @@ onUpdated(() => {
       <div v-if="c.tunnelLimit && !showCode" class="callout bad"><h3><Led sev="bad" />VS Code tunnel limit reached</h3><p>All 10 VS Code tunnels on your GitHub account are in use, so this container cannot create its own. It keeps running and retries every 30&nbsp;s. Free one in <RouterLink to="/settings#tunnels">Settings &gt; VS Code tunnels</RouterLink>.</p></div>
       <ClaudeLoginCallout v-if="showClaude" :id="c.id" />
 
-      <div class="plate panel">
-        <section class="sec" :aria-labelledby="'r-' + c.id">
-          <div class="sec-h"><h3 :id="'r-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('r')" @click="fold('r')">Resources</button></h3>
-            <div class="vitals" :title="`Docker stats · every ${prefs.poll}s`">
-              <template v-if="run">
-                <div class="vital"><span class="lbl c-cpu">CPU</span><span class="num big" :class="useCls(cpuPct(c))">{{ cpuPct(c).toFixed(1) }}%</span><span class="num v-sub">{{ ((cpuPct(c) / 100) * ncpu).toFixed(1) }}/{{ ncpu }} cores</span></div>
-                <div class="vital"><span class="lbl c-mem">RAM</span><span class="num big" :class="useCls(memPct(c))">{{ memPct(c).toFixed(0) }}%</span><span class="num v-sub">{{ gib(toGiB(c.memUsed)) }}/{{ gib(toGiB(c.memLimit)) }} GiB</span></div>
-              </template>
-              <div class="vital" :title="`Writable layer ${gib(toGiB(c.diskRw))} GiB, /home/dev volume ${gib(toGiB(c.diskVolume))} GiB, budget ${toGiB(DISK_BUDGET)} GiB`"><span class="lbl">Disk</span><span class="num big" :class="useCls(diskPct(c))">{{ diskPct(c).toFixed(0) }}%</span><span class="num v-sub">{{ gib(toGiB(diskBytes(c))) }}/{{ toGiB(DISK_BUDGET) }} GiB</span></div>
-            </div>
+      <div class="boxes">
+        <AppBox v-if="st" title="Git" k="d-git" :sum="sums.g.t" :sev="sums.g.sev" :src="sums.g.src">
+          <div class="lines">
+            <p><a v-if="st.repo" :href="repoUrl(st.repo)!" target="_blank" rel="noopener noreferrer">{{ repoLabel(st.repo) }}</a><span v-else class="dim">REPO_URL is not set</span> · <span class="num">{{ st.branch === 'HEAD' ? 'detached HEAD' : st.branch ?? 'Not a git repo' }}</span></p>
+            <p>{{ changes }} · {{ upstream }}<span v-if="st.ahead != null" class="dim"> · {{ c.lastFetchAt ? `fetched ${ago(c.lastFetchAt, now)}` : 'as of the last fetch' }}</span></p>
+            <p v-if="st.last_commit"><span class="num">{{ st.last_commit.sha }}</span> {{ st.last_commit.message }} <span class="dim">· {{ ago(st.last_commit.date, now) }}</span></p>
+            <p v-else class="dim">No commits</p>
           </div>
-          <template v-if="open('r')">
-          <TrendChart v-if="run && hist" :cpu="hist.cpu" :mem="hist.mem" :from="hist.from" :to="hist.to" :step="hist.step" />
-          <p v-else-if="run" class="fine">{{ store.usage.error ? 'The collector is not answering, so there is no history.' : store.usage.data ? 'No history for this container yet.' : 'Loading the history…' }}</p>
-          <p v-else class="fine">Docker reports no CPU or memory for a {{ c.state === 'exited' ? 'stopped' : c.state }} container.</p>
-          </template>
-        </section>
+          <div class="btns tight">
+            <button type="button" class="btn" :aria-disabled="!fresh || busy || undefined" @click="fresh && !busy && gitExec(c.id, 'fetch')">{{ exec?.running && exec.kind === 'fetch' ? 'Fetching…' : 'Fetch' }}</button>
+            <HoldButton data-hold="pull" :disabled="!fresh || busy" @confirm="gitExec(c.id, 'pull')" @early="early">{{ exec?.running && exec.kind === 'pull' ? 'Pulling…' : 'Hold to pull' }}</HoldButton>
+          </div>
+          <ExecPanel v-if="exec" :x="exec" />
+        </AppBox>
 
-        <section class="sec" :aria-labelledby="'cl-' + c.id">
-          <div class="sec-h"><h3 :id="'cl-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('cl')" @click="fold('cl')">Claude</button></h3><span class="sec-st" :class="sums.cl.sev && 's-' + sums.cl.sev" :title="sums.cl.src">{{ sums.cl.t }}<template v-if="c.config.injectClaudeConfig"> · Config: {{ cdSum }}</template></span>
-            <div v-if="c.config.injectClaudeConfig" class="btns tight">
-              <button type="button" class="btn sm" :aria-disabled="!run || !!cd?.busy || undefined" title="Compare ~/.claude in the container with your config repo" @click="run && !cd?.busy && loadClaudeDiff(c.id, true)"><AppIcon name="refresh" /> Check</button>
-              <HoldButton data-hold="claudecfg" class="sm" :disabled="!run || busy" @confirm="pullClaudeConfig(c.id)" @early="early">{{ c.pending === 'claudeConfig' ? 'Pulling config…' : 'Hold to pull config' }}</HoldButton>
-            </div>
-          </div>
-          <template v-if="open('cl')">
+        <AppBox v-if="store.ci[c.name]" title="CI" k="d-ci" :sum="sums.ci.t" :sev="sums.ci.sev" :src="sums.ci.src">
+          <CiRuns :a="store.ci[c.name]" />
+        </AppBox>
+
+        <AppBox title="Claude" k="d-claude" :sum="sums.cl.t" :sev="sums.cl.sev" :src="sums.cl.src">
           <dl v-if="st" class="facts">
             <dt>Claude Code</dt>
             <dd>{{ st.claude_installed === false ? 'Not installed' : st.claude_logged_in ? 'Credentials present' : 'Not signed in' }}<span v-if="st.claude_installed !== false && st.claude_version" class="num"> · {{ st.claude_version }}</span><template v-if="left != null"> · <span :class="left <= 0 ? 's-bad' : left < SOON ? 's-warn' : undefined" :title="'Claude Code needs a new sign-in from ' + new Date(auth!.expiresAt!).toLocaleString()">{{ left > 0 ? 'sign-in expires in ' + dur(left) : 'sign-in expired' }}</span></template>
-              <button v-if="run && st.claude_installed !== false" type="button" class="btn sm inl" :aria-disabled="updating || undefined" title="Download and install the latest Claude Code from Anthropic with its own updater. No restart; a Claude session already running keeps its version until it ends." @click="!updating && updateClaude(c.id)">{{ updating ? 'Updating…' : 'Update' }}</button>
-              <button v-if="signedIn" type="button" class="btn sm inl" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ', which revokes its current token, and sign in again' + (auth?.email ? ' as ' + auth.email : '')" @click="!switching && switchClaudeAccount(c.id, auth?.email ?? undefined)">Sign in again</button>
-              <button v-if="run && st.claude_installed !== false && st.claude_logged_in" type="button" class="btn sm inl" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ' and start a new sign-in'" @click="!switching && switchClaudeAccount(c.id)">{{ switching ? 'Signing out…' : 'Switch account' }}</button>
             </dd>
             <template v-if="st.claude_plugins && st.claude_installed !== false">
               <dt>Plugins</dt>
               <dd><span v-if="Object.keys(st.claude_plugins).length" class="tags"><span v-for="(ver, k) in st.claude_plugins" :key="k" class="tag" :title="k">{{ k.split('@')[0] }}{{ ver ? ' ' + ver.slice(0, 12) : '' }}</span></span><span v-else class="dim">None installed</span>
-                <template v-if="sync"><br><span v-if="sync.state === 'running'" class="fine">Installing and updating, started {{ ago(sync.at, now) }}</span><span v-else-if="sync.warnings.length" class="fine s-warn">Last sync {{ ago(sync.at, now) }}: {{ sync.warnings.join('; ') }}</span><span v-else class="fine">Synced with settings.json {{ ago(sync.at, now) }}</span></template>
+                <template v-if="sync"><span v-if="sync.state === 'running'" class="fine">Installing and updating, started {{ ago(sync.at, now) }}</span><span v-else-if="sync.warnings.length" class="fine s-warn">Last sync {{ ago(sync.at, now) }}: {{ sync.warnings.join('; ') }}</span><span v-else class="fine">Synced with settings.json {{ ago(sync.at, now) }}</span></template>
               </dd>
             </template>
           </dl>
+          <div v-if="run && st && st.claude_installed !== false" class="btns tight">
+            <button type="button" class="btn" :aria-disabled="updating || undefined" title="Download and install the latest Claude Code from Anthropic with its own updater. No restart; a Claude session already running keeps its version until it ends." @click="!updating && updateClaude(c.id)">{{ updating ? 'Updating…' : 'Update' }}</button>
+            <button v-if="signedIn" type="button" class="btn" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ', which revokes its current token, and sign in again' + (auth?.email ? ' as ' + auth.email : '')" @click="!switching && switchClaudeAccount(c.id, auth?.email ?? undefined)">Sign in again</button>
+            <button v-if="st.claude_logged_in" type="button" class="btn" :aria-disabled="switching || undefined" :title="'Sign Claude Code out of ' + c.name + ' and start a new sign-in'" @click="!switching && switchClaudeAccount(c.id)">{{ switching ? 'Signing out…' : 'Switch account' }}</button>
+          </div>
           <div class="checks">
             <label class="check"><input v-model="cfg.installClaude" type="checkbox" :disabled="busy" @change="cfgLast = 'claude'"><span>Install Claude Code</span><small>Installed on the next start and updated on every restart, with its VS Code extension.</small></label>
             <label class="check"><input v-model="cfg.injectClaudeConfig" type="checkbox" :disabled="busy || (!cfgRepo && !c.config.injectClaudeConfig)" @change="cfgLast = 'claude'"><span>Inject my Claude config</span>
               <small v-if="cfgRepo || c.config.injectClaudeConfig">Checks out {{ cfgRepo || 'the config repo' }} over <code>~/.claude</code> on every start, through a read-only deploy key. Turning it off removes that key.</small>
-              <small v-else>Set your <code>~/.claude</code> repo in <RouterLink to="/settings">Settings</RouterLink> first.</small>
+              <small v-else>Set your <code>~/.claude</code> repo in <RouterLink to="/settings#config">Settings</RouterLink> first.</small>
             </label>
           </div>
           <template v-if="applyIn === 'claude'">
             <div class="act">
-              <div class="btns tight"><HoldButton data-hold="config" class="sm" :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="applyConfig(c.id, { ...cfg })" @early="early">{{ c.pending === 'config' ? 'Applying…' : 'Hold to apply and recreate' }}</HoldButton></div>
+              <div class="btns tight"><HoldButton data-hold="config" :disabled="busy" @confirm="applyConfig(c.id, { ...cfg })" @early="early">{{ c.pending === 'config' ? 'Applying…' : 'Hold to apply and recreate' }}</HoldButton></div>
               <p class="fine">{{ applyNote }}</p>
             </div>
           </template>
           <div v-if="c.config.injectClaudeConfig" class="cc">
+            <p><b>Config repo</b> <span class="dim">{{ cdSum }}</span></p>
+            <div class="btns tight">
+              <button type="button" class="btn" :aria-disabled="!run || !!cd?.busy || undefined" title="Compare ~/.claude in the container with your config repo" @click="run && !cd?.busy && loadClaudeDiff(c.id, true)"><AppIcon name="refresh" /> Check</button>
+              <HoldButton data-hold="claudecfg" :disabled="!run || busy" @confirm="pullClaudeConfig(c.id)" @early="early">{{ c.pending === 'claudeConfig' ? 'Pulling config…' : 'Hold to pull config' }}</HoldButton>
+            </div>
             <p class="fine">{{ run ? 'Pull config fetches ' + (cfgRepo || 'the config repo') + ' now and overwrites the files it tracks in ~/.claude, edits made in the container included. Credentials, history and other files stay. No restart; start a new Claude session to pick it up.' : 'Start the container to check or pull its Claude config.' }}</p>
             <template v-if="run && cd?.data">
               <p v-if="cd.data.truncated" class="fine">Too long to show in full, the rest is cut.</p>
-              <pre v-if="cdRows.length" class="term diff" tabindex="0" aria-label="Changes to the Claude config"><span v-for="(r, i) in cdRows" :key="i" :class="'d-' + r.kind">{{ r.text }}
-</span></pre>
+              <pre v-if="cdRows.length" class="term diff" tabindex="0" aria-label="Changes to the Claude config"><span v-for="(r, i) in cdRows" :key="i" :class="'d-' + r.kind">{{ r.text + '\n' }}</span></pre>
             </template>
             <p v-else-if="run" class="fine">{{ cd?.busy ? 'Loading the changes…' : cd?.error ? `Could not read the changes: ${cd.error}` : 'Read once the container answers /status. Press Check to read them now.' }}</p>
           </div>
-          </template>
-        </section>
+        </AppBox>
 
-        <section class="sec" :aria-labelledby="'c-' + c.id">
-          <div class="sec-h"><h3 :id="'c-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('c')" @click="fold('c')">Container</button></h3><span class="sec-st" :class="sums.c.sev && 's-' + sums.c.sev" :title="sums.c.src">{{ sums.c.t }}</span>
-            <div class="btns tight">
-              <HoldButton v-if="run || c.state === 'restarting'" data-hold="stop" class="sm" danger :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="containerAction(c.id, 'stop')" @early="early">Hold to stop</HoldButton>
-              <button v-else type="button" class="btn sm pri" :aria-disabled="busy || undefined" @click="busy || containerAction(c.id, 'start')">Start</button>
-              <HoldButton data-hold="update" class="sm" :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="containerAction(c.id, 'update')" @early="early">{{ c.pending === 'update' ? 'Updating…' : 'Hold to update' }}</HoldButton>
-              <HoldButton v-if="run" data-hold="tunnel-reset" class="sm" :disabled="busy" :title="'Sign ' + c.name + ' out of its VS Code tunnel, restart it and free the tunnel: it comes back asking for a new tunnel login'" @confirm="resetTunnel(c.id)" @early="early">Hold to reset tunnel</HoldButton>
-            </div>
+        <AppBox title="Resources" k="d-res" :src="`Docker stats · every ${prefs.poll}s`">
+          <template #sum><span v-for="f in vit" :key="f.l" class="fig-s">{{ f.l }} <span class="num" :class="useCls(f.p)">{{ f.p.toFixed(0) }}%</span></span></template>
+          <div class="vitals">
+            <template v-if="run">
+              <div class="vital"><span class="lbl c-cpu">CPU</span><span class="num big" :class="useCls(cpuPct(c))">{{ cpuPct(c).toFixed(1) }}%</span><span class="num v-sub">{{ ((cpuPct(c) / 100) * ncpu).toFixed(1) }}/{{ ncpu }} cores</span></div>
+              <div class="vital"><span class="lbl c-mem">RAM</span><span class="num big" :class="useCls(memPct(c))">{{ memPct(c).toFixed(0) }}%</span><span class="num v-sub">{{ gib(toGiB(c.memUsed)) }}/{{ gib(toGiB(c.memLimit)) }} GiB</span></div>
+            </template>
+            <div class="vital" :title="`Writable layer ${gib(toGiB(c.diskRw))} GiB, /home/dev volume ${gib(toGiB(c.diskVolume))} GiB, budget ${toGiB(DISK_BUDGET)} GiB`"><span class="lbl">Disk</span><span class="num big" :class="useCls(diskPct(c))">{{ diskPct(c).toFixed(0) }}%</span><span class="num v-sub">{{ gib(toGiB(diskBytes(c))) }}/{{ toGiB(DISK_BUDGET) }} GiB</span></div>
           </div>
-          <template v-if="open('c')">
+          <TrendChart v-if="run && hist" :cpu="hist.cpu" :mem="hist.mem" :from="hist.from" :to="hist.to" :step="hist.step" />
+          <p v-else-if="run" class="fine">{{ store.usage.error ? 'The collector is not answering, so there is no history.' : store.usage.data ? 'No history for this container yet.' : 'Loading the history…' }}</p>
+          <p v-else class="fine">Docker reports no CPU or memory for a {{ c.state === 'exited' ? 'stopped' : c.state }} container.</p>
+        </AppBox>
+
+        <AppBox title="Container" k="d-box" :sum="sums.c.t" :sev="sums.c.sev" :src="sums.c.src">
           <dl class="facts">
             <dt>State</dt><dd><span class="num">{{ c.state }}{{ c.state === 'exited' ? ` · exit ${c.exitCode}` : '' }}</span> · <span class="num">{{ c.restartCount }}</span> restart{{ c.restartCount === 1 ? '' : 's' }}</dd>
             <dt>Started</dt><dd class="num">{{ c.startedAt ? new Date(c.startedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never started' }}</dd>
             <dt>ID</dt><dd class="num">{{ sh }} · devnet · proxy</dd>
-            <dt>Image</dt><dd><span class="num">{{ c.image }}</span><br><span class="fine" :class="{ 's-warn': c.imageUpdate }">{{ imageNote }}</span></dd>
+            <dt>Image</dt><dd><span class="num">{{ c.image }}</span><span class="fine" :class="{ 's-warn': c.imageUpdate }">{{ imageNote }}</span></dd>
             <template v-if="st">
               <dt>Tools</dt><dd><span v-if="Object.keys(st.mise).length" class="tags"><span v-for="(ver, k) in st.mise" :key="k" class="tag">{{ k }} {{ ver }}</span></span><span v-else class="dim">No .mise.toml</span></dd>
               <dt>Status server</dt>
               <dd><template v-if="fresh"><span title="Starts after setup, so it trails the container">up {{ dur(st.uptime_seconds + (now - ms(c.statusFetchedAt ?? now)) / 1000) }}</span></template><span v-else class="s-bad">not answering</span></dd>
             </template>
           </dl>
-          <div class="btns tight">
-            <HoldButton v-if="run" data-hold="restart" class="sm" :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="containerAction(c.id, 'restart')" @early="early"><AppIcon name="refresh" /> Hold to restart</HoldButton>
-            <button type="button" class="btn sm" :aria-disabled="checking || store.dockerDown || undefined" @click="checking || store.dockerDown || check()">{{ checking ? 'Checking…' : 'Check for update' }}</button>
-          </div>
-          <p :id="'hold-hint-' + c.id" class="fine">{{ hint }}</p>
-          </template>
-        </section>
+        </AppBox>
 
-        <section class="sec" :aria-labelledby="'vs-' + c.id">
-          <div class="sec-h"><h3 :id="'vs-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('vs')" @click="fold('vs')">VS Code settings</button></h3><span class="sec-st" :class="sums.vs.sev && 's-' + sums.vs.sev" :title="sums.vs.src">{{ sums.vs.t }}</span></div>
-          <template v-if="open('vs')">
+        <AppBox title="VS Code" k="d-vs" :sum="sums.vs.t" :sev="sums.vs.sev" :src="sums.vs.src">
           <div class="checks">
             <label class="check"><input v-model="cfg.vscodeConfig" type="checkbox" :disabled="busy" @change="cfgLast = 'vscode'"><span>Apply my VS Code settings</span><small>Written only when the home volume has no VS Code Machine settings yet. To change them now, use Replace below.</small></label>
           </div>
           <template v-if="applyIn === 'vscode'">
             <div class="act">
-              <div class="btns tight"><HoldButton data-hold="config" class="sm" :disabled="busy" :aria-describedby="'hold-hint-' + c.id" @confirm="applyConfig(c.id, { ...cfg })" @early="early">{{ c.pending === 'config' ? 'Applying…' : 'Hold to apply and recreate' }}</HoldButton></div>
+              <div class="btns tight"><HoldButton data-hold="config" :disabled="busy" @confirm="applyConfig(c.id, { ...cfg })" @early="early">{{ c.pending === 'config' ? 'Applying…' : 'Hold to apply and recreate' }}</HoldButton></div>
               <p class="fine">{{ applyNote }}</p>
             </div>
           </template>
-          <div class="folds">
-            <details class="fold">
-              <summary><span class="fold-t">Machine settings in the container</span><span class="fold-s">{{ vsSum }}</span></summary>
-              <div class="fold-b">
-                <pre v-if="vs?.settings" class="term" tabindex="0" aria-label="VS Code Machine settings">{{ vs.settings }}</pre>
-                <p v-else class="fine">{{ !run ? 'Start the container to read them.' : vs?.busy === 'load' ? 'Loading…' : !vs ? 'Read once the container answers /status. Press Reload to read them now.' : vs.settings === undefined ? 'Could not read them. Press Reload to try again.' : vs.settings === '' ? 'The file is empty. VS Code uses only your own settings here.' : 'None. VS Code uses only your own settings here.' }}</p>
-                <div class="btns tight">
-                  <button type="button" class="btn sm" :aria-disabled="!run || !!vs?.busy || undefined" @click="run && !vs?.busy && loadVscode(c.id, true)"><AppIcon name="refresh" /> Reload</button>
-                  <HoldButton data-hold="vscode" class="sm" :disabled="!run || busy || !!vs?.busy || !vsGlobal" @confirm="replaceVscode(c.id)" @early="early">{{ vs?.busy === 'replace' || c.pending === 'vscode' ? 'Replacing…' : 'Hold to replace with my settings' }}</HoldButton>
-                </div>
-                <p class="fine">{{ vsGlobal ? 'Overwrites ~/.vscode-server/data/Machine/settings.json with your VS Code settings from Settings, edits made in the container included. No restart; reload the VS Code window if it does not pick them up.' : 'Set your VS Code settings in Settings first.' }}</p>
-              </div>
-            </details>
-          </div>
-          </template>
-        </section>
-
-        <div v-if="st || store.ci[c.name]" class="duo">
-          <section v-if="st" class="sec" :aria-labelledby="'g-' + c.id">
-            <div class="sec-h"><h3 :id="'g-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('g')" @click="fold('g')">Git</button></h3><span class="sec-st" :class="sums.g.sev && 's-' + sums.g.sev" :title="sums.g.src">{{ sums.g.t }}</span></div>
-            <template v-if="open('g')">
-            <div class="lines">
-              <p><a v-if="st.repo" :href="repoUrl(st.repo)!" target="_blank" rel="noopener noreferrer">{{ repoLabel(st.repo) }}</a><span v-else class="dim">REPO_URL is not set</span> · <span class="num">{{ st.branch === 'HEAD' ? 'detached HEAD' : st.branch ?? 'Not a git repo' }}</span></p>
-              <p>{{ changes }} · {{ upstream }}<span v-if="st.ahead != null" class="dim"> · {{ c.lastFetchAt ? `fetched ${ago(c.lastFetchAt, now)}` : 'as of the last fetch' }}</span></p>
-              <p v-if="st.last_commit"><span class="num">{{ st.last_commit.sha }}</span> {{ st.last_commit.message }} <span class="dim">· {{ ago(st.last_commit.date, now) }}</span></p>
-              <p v-else class="dim">No commits</p>
-            </div>
+          <div class="cc">
+            <p><b>Machine settings in the container</b></p>
+            <pre v-if="vs?.settings" class="term" tabindex="0" aria-label="VS Code Machine settings">{{ vs.settings }}</pre>
+            <p v-else class="fine">{{ !run ? 'Start the container to read them.' : vs?.busy === 'load' ? 'Loading…' : !vs ? 'Read once the container answers /status. Press Reload to read them now.' : vs.settings === undefined ? 'Could not read them. Press Reload to try again.' : vs.settings === '' ? 'The file is empty. VS Code uses only your own settings here.' : 'None. VS Code uses only your own settings here.' }}</p>
             <div class="btns tight">
-              <button type="button" class="btn sm" :aria-disabled="!fresh || busy || undefined" @click="fresh && !busy && gitExec(c.id, 'fetch')">{{ exec?.running && exec.kind === 'fetch' ? 'Fetching…' : 'Fetch' }}</button>
-              <HoldButton data-hold="pull" class="sm" :disabled="!fresh || busy" :aria-describedby="'hold-hint-' + c.id" @confirm="gitExec(c.id, 'pull')" @early="early">{{ exec?.running && exec.kind === 'pull' ? 'Pulling…' : 'Hold to pull' }}</HoldButton>
+              <button type="button" class="btn" :aria-disabled="!run || !!vs?.busy || undefined" @click="run && !vs?.busy && loadVscode(c.id, true)"><AppIcon name="refresh" /> Reload</button>
+              <HoldButton data-hold="vscode" :disabled="!run || busy || !!vs?.busy || !vsGlobal" @confirm="replaceVscode(c.id)" @early="early">{{ vs?.busy === 'replace' || c.pending === 'vscode' ? 'Replacing…' : 'Hold to replace with my settings' }}</HoldButton>
             </div>
-            <ExecPanel v-if="exec" :x="exec" />
-            </template>
-          </section>
+            <p class="fine">{{ vsGlobal ? 'Overwrites ~/.vscode-server/data/Machine/settings.json with your VS Code settings from Settings, edits made in the container included. No restart; reload the VS Code window if it does not pick them up.' : 'Set your VS Code settings in Settings first.' }}</p>
+          </div>
+        </AppBox>
 
-          <section v-if="store.ci[c.name]" class="sec" :aria-labelledby="'ci-' + c.id">
-            <div class="sec-h ci-h"><h3 :id="'ci-' + c.id" class="lbl"><button type="button" class="sec-tg" :aria-expanded="open('ci')" @click="fold('ci')"><span>CI<span class="ci-long"> · GitHub Actions</span></span></button></h3><span class="sec-st" :class="sums.ci.sev && 's-' + sums.ci.sev" :title="sums.ci.src">{{ sums.ci.t }}</span><a class="src-note" :href="actionsUrl(store.ci[c.name].repo)" target="_blank" rel="noopener" :title="'All runs of ' + store.ci[c.name].repo + ' on GitHub'">All runs <AppIcon name="ext" /></a></div>
-            <template v-if="open('ci')">
-            <CiRuns :a="store.ci[c.name]" no-link />
-            </template>
-          </section>
-        </div>
+        <AppBox v-model:open="logOpen" title="Log" :sum="'Last 100 lines' + (logOpen && autoLog ? ', every 3s' : '')">
+          <div class="act">
+            <label class="tgl"><input v-model="autoLog" type="checkbox" role="switch"><span>Auto-refresh every 3s</span></label>
+            <button type="button" class="btn" :aria-disabled="store.dockerDown || refreshing || undefined" @click="store.dockerDown || refreshing || refresh()"><AppIcon name="refresh" /> Refresh</button>
+          </div>
+          <pre ref="logEl" class="term log" tabindex="0" aria-label="Container log"><template v-for="(l, i) in lines" :key="i"><span :class="l.cls"><template v-for="(p, j) in l.parts" :key="j"><mark v-if="j % 2">{{ p }}</mark><template v-else>{{ p }}</template></template></span>{{ i < lines.length - 1 ? '\n' : '' }}</template></pre>
+        </AppBox>
 
-        <section class="sec">
-          <details class="fold" @toggle="onLogToggle">
-            <summary><span class="lbl">Log</span><span class="sec-st">Last 100 lines{{ logOpen && autoLog ? ' · every 3s' : '' }}</span></summary>
-            <div class="fold-b">
-              <div class="act">
-                <label class="tgl"><input v-model="autoLog" type="checkbox" role="switch"><span>Auto-refresh every 3s</span></label>
-                <button type="button" class="btn sm" :aria-disabled="store.dockerDown || refreshing || undefined" @click="store.dockerDown || refreshing || refresh()"><AppIcon name="refresh" /> Refresh</button>
-              </div>
-              <pre ref="logEl" class="term log" tabindex="0" aria-label="Container log"><template v-for="(l, i) in lines" :key="i"><span :class="l.cls"><template v-for="(p, j) in l.parts" :key="j"><mark v-if="j % 2">{{ p }}</mark><template v-else>{{ p }}</template></template></span>{{ i < lines.length - 1 ? '\n' : '' }}</template></pre>
-            </div>
-          </details>
-        </section>
-
-        <section class="sec">
-          <details class="fold danger">
-            <summary><span class="lbl">Danger zone</span><span class="sec-st">Purge the container, its /home/dev volume and deploy keys</span></summary>
-            <div class="fold-b">
-              <div class="field"><label :for="'rm-' + c.id">Type <code>{{ c.name }}</code> to purge it</label><input :id="'rm-' + c.id" v-model="rmName" class="inp num" autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="busy" :aria-describedby="'rm-note-' + c.id"></div>
-              <div class="btns tight">
-                <HoldButton data-hold="remove" class="sm" danger :disabled="busy || rmName.trim() !== c.name" :aria-describedby="'rm-note-' + c.id + ' hold-hint-' + c.id" @confirm="containerAction(c.id, 'remove')" @early="early">{{ c.pending === 'remove' ? 'Purging…' : 'Hold to purge container' }}</HoldButton>
-              </div>
-              <p :id="'rm-note-' + c.id" class="fine" :class="{ 's-warn': lost }">Purge deletes the Portainer stack, the container, its /home/dev volume with the workspace{{ lost ? `, including ${lost}` : '' }}, and its deploy keys on GitHub. It cannot be undone.</p>
-            </div>
-          </details>
-        </section>
+        <AppBox v-model:open="dangerOpen" class="danger" title="Purge" sum="Container, volume and keys">
+          <div class="field"><label :for="'rm-' + c.id">Type <code>{{ c.name }}</code> to purge it</label><input :id="'rm-' + c.id" v-model="rmName" class="inp num" autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="busy" :aria-describedby="'rm-note-' + c.id"></div>
+          <div class="btns tight">
+            <HoldButton data-hold="remove" danger :disabled="busy || rmName.trim() !== c.name" :aria-describedby="'rm-note-' + c.id" @confirm="containerAction(c.id, 'remove')" @early="early">{{ c.pending === 'remove' ? 'Purging…' : 'Hold to purge container' }}</HoldButton>
+          </div>
+          <p :id="'rm-note-' + c.id" class="fine" :class="{ 's-warn': lost }">Purge deletes the Portainer stack, the container, its /home/dev volume with the workspace{{ lost ? `, including ${lost}` : '' }}, and its deploy keys on GitHub. It cannot be undone.</p>
+        </AppBox>
       </div>
+      <button type="button" class="link" @click="openAll">{{ allOpen ? 'Close all sections' : 'Open all sections' }}</button>
+
+      <AppSheet v-if="sheet" ref="sheetEl" :title="sheet === 'open' ? 'Open ' + c.name.replace(/^dockbench-/, '') : 'Actions'" @close="sheet = null">
+        <template v-if="sheet === 'open'">
+          <a class="btn full pri" :href="web" target="_blank" rel="noopener noreferrer" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1" @click="sheetEl?.close()">vscode.dev in the browser <AppIcon name="ext" /></a>
+          <a class="btn full" :href="desk" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1" @click="sheetEl?.close()">VS Code desktop <AppIcon name="ext" /></a>
+          <a v-if="wsf" class="btn full" :href="wsDesk" :aria-disabled="canOpen ? undefined : 'true'" :tabindex="canOpen ? undefined : -1" :title="wsf" @click="sheetEl?.close()">Workspace in desktop <AppIcon name="ext" /></a>
+          <p class="fine">{{ openReason }}</p>
+        </template>
+        <template v-else>
+          <p class="fine">{{ store.dockerDown ? 'Docker is not answering, so actions are paused.' : c.pending ? `${v.word} The next action waits for it to finish.` : 'Press and hold about a second to confirm.' }}</p>
+          <HoldButton v-if="run" data-hold="restart" class="full" :disabled="busy" @confirm="act('restart')" @early="early">Hold to restart</HoldButton>
+          <HoldButton v-if="run || c.state === 'restarting'" data-hold="stop" class="full" danger :disabled="busy" @confirm="act('stop')" @early="early">Hold to stop</HoldButton>
+          <div class="sheet-g">
+            <HoldButton data-hold="update" class="full" :disabled="busy" @confirm="act('update')" @early="early">{{ updateWord }}</HoldButton>
+            <button type="button" class="btn full" :aria-disabled="checking || store.dockerDown || undefined" @click="checking || store.dockerDown || check()">{{ checking ? 'Checking…' : 'Check for a newer image' }}</button>
+            <p class="fine" :class="{ 's-warn': c.imageUpdate }">{{ imageNote }}</p>
+          </div>
+          <div v-if="run" class="sheet-g">
+            <HoldButton data-hold="tunnel-reset" class="full" :disabled="busy" @confirm="act('tunnel')" @early="early">Hold to reset the tunnel</HoldButton>
+            <p class="fine">Signs it out of its VS Code tunnel, restarts it and frees the tunnel. It comes back asking for a new tunnel login.</p>
+          </div>
+        </template>
+      </AppSheet>
     </template>
   </div>
 </template>

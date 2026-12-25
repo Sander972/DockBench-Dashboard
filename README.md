@@ -33,7 +33,7 @@ The dashboard is that glance. It is a single-user web app you host next to your 
 
 | | |
 |---|---|
-| 🩺 **Bench** | Every dev container with its state, tunnel, git (branch, dirty files, ahead and behind), CPU, RAM and disk, plus the host totals. Live, refreshed every 2 seconds. |
+| 🩺 **Containers** | What needs you first, then every dev container with its state, tunnel, git (branch, dirty files, ahead and behind), CPU, RAM and disk, plus the host totals. Live, refreshed every 2 seconds. |
 | 🛠️ **Act on it** | Start, stop, restart, `git fetch`, `git pull`, read the logs, update to a newer image, or purge the container with its volume and deploy keys. |
 | 🚀 **Deploy** | Pick one of your GitHub repositories, name the project, done: the dashboard creates a deploy key valid for that repo only and a Portainer stack for the container. |
 | 🧑‍💻 **Open it** | Links that open the container in desktop VS Code or `vscode.dev`, including the repo's own `.code-workspace` when it has one. |
